@@ -146,7 +146,14 @@ export function poseEquipment(rig, motion = 0, idle = false, recoil = 0) {
     return;
   }
   // A lâmina acompanha o arco do braço e retorna à guarda entre os golpes.
-  const tilt = idle ? -1.17 : (item.pole ? -.67 : -.94) + motion*.85;
-  rig.weapon.rotation.x = tilt;
-  if (rig.weaponL) rig.weaponL.rotation.x = tilt;
+  // Compensa a passada sem congelar a oscilação natural do pulso.
+  const guard = item.pole ? -2.01 : item.dual ? -2.19 : -2.36;
+  const settle = idle ? -.7 : -.95;
+  const swing = Math.min(1, Math.max(0, motion));
+  const right = rig.armR.rotation.x + rig.elbowR.rotation.x;
+  rig.weapon.rotation.x = THREE.MathUtils.lerp(guard - settle - .72 * (right - settle), -.12, swing);
+  if (rig.weaponL) {
+    const left = rig.armL.rotation.x + rig.elbowL.rotation.x;
+    rig.weaponL.rotation.x = THREE.MathUtils.lerp(guard - settle - .72 * (left - settle), -.12, swing);
+  }
 }

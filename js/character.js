@@ -1047,11 +1047,12 @@ const HUMANOID_API = {
     this.weapon = built.group; this.muzzle = built.muzzle;
     const ranged = this.held.type === 'gun';
     built.group.position.set(0, ranged ? -0.058 : -0.028, ranged ? 0.065 : 0.028);
-    if (!ranged) built.group.rotation.set(-.94, .76, this.held.dual ? -.63 : -.38, 'XYZ');
+    if (!ranged) built.group.rotation.set(-1.41, .2, this.held.dual ? -.63 : -.38, 'XYZ');
     this.handR.add(built.group);
     if (WEAPONS[w.base].dual) {
       const b2 = buildWeapon(w.base, w.rarity);
       b2.group.position.copy(built.group.position);
+      b2.group.scale.x = -1;
       const r = built.group.rotation;
       b2.group.rotation.set(r.x, -r.y, -r.z, r.order);
       this.weaponL = b2.group; this.handL.add(b2.group);
@@ -1161,6 +1162,8 @@ function edgedBlade(id, len) {
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   geometry.computeVertexNormals();
+  // A curva sobe para a ponta em ambas as mãos, inclusive na pose espelhada.
+  if (id !== 'faca') geometry.rotateY(Math.PI);
   bladeGeoCache.set(key, geometry);
   return geometry;
 }
@@ -1172,16 +1175,70 @@ function gunProfile(key, contour, width) {
   const geometry = new THREE.ExtrudeGeometry(shape, { depth: width, bevelEnabled: true,
     bevelSegments: 1, steps: 1, bevelSize: 0.004, bevelThickness: 0.003 });
   geometry.applyMatrix4(new THREE.Matrix4().set(0, 0, -1, width / 2, -1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1));
+  // Coordenadas contínuas nas faces laterais para o padrão de desgaste.
+  const p = geometry.attributes.position, uv = geometry.attributes.uv;
+  for (let i = 0; i < p.count; i++)
+    uv.setXY(i, .15 - p.getY(i) * 1.6, .08 + p.getZ(i) * 7);
   geoCache.set(key, geometry);
   return geometry;
+}
+
+// Reflexos suaves de céu, horizonte e chão para cenas sem mapa de ambiente.
+let skyReflection;
+function brushed(color, metalness, roughness) {
+  if (!skyReflection) {
+    const pixels = new Uint8Array(256 * 128 * 4);
+    for (let y = 0; y < 128; y++) for (let x = 0; x < 256; x++) {
+      const v = y / 128, a = x * Math.PI / 128;
+      const band = Math.exp(-((v - .59) ** 2) * 520) * (.6 + .4 * Math.cos(a * 3));
+      const light = 7 + 85 * v ** 2 + 162 * band;
+      pixels.set([light * .83, light * .91, light, 255], (y * 256 + x) * 4);
+    }
+    skyReflection = new THREE.DataTexture(pixels, 256, 128);
+    skyReflection.mapping = THREE.EquirectangularReflectionMapping;
+    skyReflection.needsUpdate = true;
+  }
+  return mat(color, { metalness, roughness, envMap: skyReflection, envMapIntensity: .68 });
+}
+
+function finishMap(color, timber = false) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512; canvas.height = 128;
+  const ctx = canvas.getContext('2d'), rand = mulberry32(color);
+  ctx.fillStyle = '#' + color.toString(16).padStart(6, '0');
+  ctx.fillRect(0, 0, 512, 128);
+  for (let i = 0; i < 660; i++) {
+    const x = rand()*512, y = rand()*128;
+    ctx.strokeStyle = rand() < .55 ? 'rgba(10,9,8,.24)' : 'rgba(255,236,192,.13)';
+    ctx.beginPath(); ctx.moveTo(x,y);
+    if (timber) ctx.bezierCurveTo(x+55,y-8,x+65,y+11,x+185,y);
+    else ctx.lineTo(x+rand()*76,y+rand()*1.5);
+    ctx.stroke();
+  }
+  if (!timber) {
+    for (let i = 0; i < 260; i++) {
+      const x = rand()*512, y = (i%2 ? 31 : 111) + (rand()-.5)**3*115;
+      ctx.fillStyle = i%3 ? '#a6a399' : '#40372b';
+      ctx.fillRect(x,y,1+rand()*9,1+rand()*2);
+    }
+    for (let i=0; i<24; i++) {
+      const x = rand()*512, y = rand()*128;
+      ctx.strokeStyle = 'rgba(203,211,215,.5)';
+      ctx.beginPath(); ctx.moveTo(x,y); ctx.lineTo(x+rand()*35,y-rand()*18); ctx.stroke();
+    }
+  }
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  return map;
 }
 
 export function buildWeapon(baseId, rarity = 0) {
   const b = WEAPONS[baseId];
   const g = new THREE.Group();
-  const metal = wmat('metal', () => mat(0x35404a, { metalness: 0.48, roughness: 0.38 }));
-  const metal2 = wmat('metal2', () => mat(0x596470, { metalness: 0.52, roughness: 0.36 }));
-  const wood = wmat('wood', () => mat(0x6b4423, { roughness: 0.7 }));
+  const metal = wmat('metal', () => brushed(0x283039, .79, .36));
+  const metal2 = wmat('metal2', () => brushed(0x68717b, .84, .28));
+  const wood = wmat('wood', () => mat(0xffffff, { map: finishMap(0x754124, true), roughness: .72 }));
   const rcol = RARITIES[rarity].hex;
   const glow = [0, 0, 0.3, 0.6, 1.1][rarity];
   const muzzle = new THREE.Object3D();
@@ -1189,8 +1246,12 @@ export function buildWeapon(baseId, rarity = 0) {
   if (b.type === 'gun') {
     const L = b.len;
     // Pintura de facção e identificação de raridade para leitura na câmera diagonal.
-    const paint = { pistola: 0x89766b, smg: 0x355f68, escopeta: 0x9b4d2c, fuzil: 0x666d42, precisao: 0x77829a }[baseId];
-    const enamel = wmat('paint-' + baseId, () => mat(paint, { roughness: .53, metalness: .18 }));
+    const paint = { pistola: 0x686467, smg: 0x33454a, escopeta: 0x593e32, fuzil: 0x55583e, precisao: 0x4c5663 }[baseId];
+    const enamel = wmat('paint-' + baseId, () => {
+      const surface = brushed(0xffffff, .49, .48);
+      surface.map = finishMap(paint);
+      return surface;
+    });
     const pistol = baseId === 'pistola', shotgun = baseId === 'escopeta';
     const sniper = baseId === 'precisao';
     const accent = wmat('acc' + rarity, () => mat(rarity >= 2 ? rcol : 0x3a3a3a, { emissive: rarity >= 2 ? rcol : 0x000000, emissiveIntensity: glow * 0.7, metalness: 0.5, roughness: 0.35 }));
@@ -1201,7 +1262,7 @@ export function buildWeapon(baseId, rarity = 0) {
     const bodyEnd = pistol ? L * 0.98 : L * 0.55;
     profile('receiver', [[-0.065,0.022],[bodyEnd-0.025,0.022],[bodyEnd,0.045],[bodyEnd,0.098],
       [bodyEnd-0.014,0.113],[-0.055,0.113],[-0.073,0.089]], pistol ? 0.082 : 0.096, enamel);
-    const decal = wmat('decal-' + rarity, () => mat(rarity > 0 ? rcol : 0xe9cd86));
+    const decal = wmat('decal-' + rarity, () => mat(rarity > 0 ? new THREE.Color(rcol).lerp(new THREE.Color(0x786f5c), .72) : 0xbda376, { metalness: .32, roughness: .58 }));
     for (const side of [-1,1]) {
       for (let i=0; i<2; i++)
         g.add(wm(box(.006, .018, .074), decal, side * (pistol ? .046 : .053), -bodyEnd*.66 + i*.032, .069, -.28));
@@ -1254,7 +1315,7 @@ export function buildWeapon(baseId, rarity = 0) {
     }
     // Detalhes funcionais legíveis mesmo na câmera superior.
     const dark = wmat('gunDark', () => mat(0x0d1012, { metalness: 0.45, roughness: 0.65 }));
-    const worn = wmat('gunWorn', () => mat(0x777a78, { metalness: 0.75, roughness: 0.42 }));
+    const worn = wmat('gunWorn', () => brushed(0x929996, .86, .28));
     // Boca escura, anel de metal e massa de mira.
     g.add(wm(C, dark, 0, -L - 0.007, 0.07, 0, 0, 0, 0.011, 0.004, 0.011));
     g.add(wm(box(0.012, 0.012, 0.007), worn, 0, -L * 0.91, pistol ? 0.13 : 0.128));
@@ -1271,10 +1332,12 @@ export function buildWeapon(baseId, rarity = 0) {
     muzzle.position.set(0, -L - 0.01, 0.07);
   } else {
     const L = b.len;
-    const bladeMat = wmat('edgedSteel' + rarity, () => mat(0xffffff, { vertexColors: true, metalness: 0.32, roughness: 0.29, emissive: rarity >= 2 ? rcol : 0xabc9e1, emissiveIntensity: 0.075 + glow * 0.24 }));
+    const bladeMat = wmat('edgedSteel' + rarity, () => Object.assign(brushed(0xffffff, .68, .24), {
+      vertexColors: true, emissive: new THREE.Color(rarity >= 2 ? rcol : 0xabc9e1), emissiveIntensity: .095 + glow * .09
+    }));
     const handle = wmat('handle', () => mat(0x1c1c22, { roughness: 0.6 }));
     const gold = wmat('gold', () => mat(0xb08d3a, { metalness: 0.8, roughness: 0.3 }));
-    const trim = wmat('trim-' + rarity, () => mat(rarity > 0 ? rcol : 0xc69142, { metalness: .32 }));
+    const trim = wmat('trim-' + rarity, () => brushed(rarity > 0 ? new THREE.Color(rcol).lerp(new THREE.Color(0xb68b51), .78) : 0xc69142, .62, .38));
     if (b.pole) {
       for (let i=0; i<3; i++) g.add(wm(C, trim, 0, -L+.54+i*.061, 0, 0,0,0, .039,.029,.039));
       g.add(wm(C, wmat('pole', () => mat(0x4a3520)), 0, -L / 2 + 0.45, 0, 0, 0, 0, 0.026, L, 0.026));
