@@ -616,3 +616,23 @@ body[data-touch] #menu .mm-panel { touch-action: pan-y; }
 @media (orientation: landscape) {
   body[data-touch][data-screen="game"] .feedback-launch { display: none; }
 }
+
+.expedition-picker { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:12px 0; }
+.expedition-picker button, .supplies button {
+  font:inherit; color:var(--text); text-align:left; cursor:pointer;
+  padding:10px 12px; border:1px solid var(--line); border-radius:5px; background:#191716;
+}
+.expedition-picker b { text-transform:uppercase; letter-spacing:1px; }
+.expedition-picker small { display:block; margin-top:3px; color:var(--dim); }
+.expedition-picker [aria-pressed="true"] { border-color:var(--gold); background:#39291a; color:var(--gold); }
+.expedition-status { font-size:13px; font-weight:600; margin-top:5px; line-height:1.3; }
+#search-rank { color:var(--gold); }
+.supplies { display:flex; gap:5px; margin-top:4px; }
+#hud .supplies button { pointer-events:auto; flex:1; padding:4px 2px; text-align:center; }
+#hud .supplies button:hover { border-color:var(--gold); }
+#hud .party { top:146px; }
+#hud:has(.supplies) .party { top:198px; }
+@media(max-width:800px) {
+  .expedition-status { font-size:11px; }
+  .expedition-picker button { padding:8px; }
+}

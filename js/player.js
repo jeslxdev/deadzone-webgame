@@ -160,7 +160,7 @@ export class Player {
 
     // Regeneração (mais forte fora de combate)
     const outOfCombat = g.time - this.lastHurt > 5;
-    this.heal(this.stats.regen * (outOfCombat ? 3 : 1) * dt * (g.playerInSafeZone() ? 4 : 1));
+    if (!g.survival || (!g.survival.critical && (g.playerInSafeZone() || (!g.survival.moving && outOfCombat)))) this.heal(this.stats.regen * (outOfCombat ? 3 : 1) * dt * (g.playerInSafeZone() ? 4 : 1));
 
     // Mira
     const aim = input.aim;
@@ -194,6 +194,10 @@ export class Player {
     if (g.channel) { mx = 0; mz = 0; }
 
     let speed = this.stats.speed * (this.spinT > 0 ? 0.85 : 1) * (this.isGun && input.mouseDown(0) ? 0.85 : 1) * (this.adrenT > 0 ? 1.3 : 1) * (this.flurry || this.heavy ? 0.3 : 1);
+    if (g.survival) {
+      g.survival.moving = !!(mx || mz || this.dashT > 0);
+      speed *= g.survival.pace;
+    }
     if (this.dashT > 0) {
       this.dashT -= dt;
       mx = this.dashDir[0]; mz = this.dashDir[1];
@@ -241,13 +245,14 @@ export class Player {
     // Ações
     const shiftTap = input.pressed('ShiftLeft') || input.pressed('ShiftRight');
     const shiftMoveClick = input.clicked(1) || input.clicked(2);
-    if (shiftTap && !shiftMoveClick && this.dashCd <= 0 && !g.channel) {
+    if (shiftTap && (!g.survival || g.survival.fatigue < 90) && !shiftMoveClick && this.dashCd <= 0 && !g.channel) {
+      if (g.survival) g.survival.fatigue = Math.min(100, g.survival.fatigue + 9);
       this.dashT = 0.17; this.dashCd = this.stats.dashCd; this.invuln = 0.28;
       this.dashDir = (mx || mz) ? [mx, mz] : [Math.sin(aimAng), Math.cos(aimAng)];
       this.lastDash = g.time;
       sfx.dash();
     }
-    if (input.pressed('Space') && this.jumps < 3 && !this.leap && !this.plunge && !g.channel) {
+    if (input.pressed('Space') && this.jumps < (g.survival ? 1 : 3) && !this.leap && !this.plunge && !g.channel) {
       this.jumps++;
       this.vy = JUMP_V; this.airborne = true; this.airT = 0;
       sfx.jump();

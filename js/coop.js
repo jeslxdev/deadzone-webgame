@@ -225,7 +225,7 @@ export class Coop {
       z.push([zb.nid, TYPES.indexOf(zb.type), RANK_K.indexOf(zb.rank), zb.variant, r1(zb.pos.x), r1(zb.pos.z), Math.round(zb.facing * 100) / 100, Math.round((zb.hp / zb.maxHp) * 1000), fl]);
     }
     return {
-      k: 's', z,
+      k: 's', z, clock: g.survival ? Math.floor(g.time + g.survival.clockOffset) : undefined,
       n: g.world.nests.map((n) => [Math.round(n.hp), n.alive ? 1 : 0, n.maxHp]),
       d: g.drops.map((d) => [d.did, r1(d.x), r1(d.z), d.color]),
       l: g.world.containers.map((c, i) => (c.looted ? i : -1)).filter((i) => i >= 0),
@@ -324,6 +324,9 @@ export class Coop {
   // ---------- convidado: aplica o estado do anfitrião ----------
   applySnapshot(s) {
     const g = this.g, seen = new Set();
+    if (g.survival && Number.isFinite(s.clock) && Math.abs(s.clock - g.time - g.survival.clockOffset) > 2) {
+      g.survival.clockOffset = s.clock - g.time;
+    }
     for (const e of s.z) {
       const [nid, ti, ri, variant, x, z, f, hpk, fl] = e;
       seen.add(nid);

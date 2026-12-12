@@ -1,3 +1,4 @@
+import { expedition, roomMap } from './expedition.js';
 // ============================================================
 //  ACAMPAMENTO (hub) — mapas, atributos, arsenal e mercado
 // ============================================================
@@ -61,7 +62,7 @@ export class Hub {
       net.on('room_state', () => { this.syncPartyCharacters(); if (this.app.screen === this && this.tab === 'maps') this.renderUI(); }),
       net.on('start_game', (m) => {
         if (this.app.screen !== this) return;
-        const map = MAPS.find((x) => x.id === m.map);
+        const map = roomMap(m.map);
         if (!map) { toast('O anfitrião escolheu um mapa desconhecido.', 'warn'); return; }
         this.app.startGame(map, { seed: m.seed, coop: { role: 'client', code: m.code, join: { peers: m.peers || [] } } });
       }),
@@ -117,6 +118,7 @@ export class Hub {
   renderMaps(body) {
     const p = this.p, online = storeMode() === 'server', inv = this.app.invite;
     const room = net.room;
+    const simulation = !!this.survival;
     const roomPanel = room ? `<div class="room-box party-lobby">
         <b>${icon('pessoa')} ${room.phase === 'lobby' ? 'Grupo reunido no acampamento' : 'Sala co-op'} · código <code>${escapeHtml(room.code)}</code></b>
         <div class="party-roster">${(room.players || []).map((member) => `<div class="party-member ${member.host ? 'party-host' : ''} ${member.ready ? 'is-ready' : ''}"><span class="party-dot"></span><b>${escapeHtml(member.info?.name || 'Sobrevivente')}</b><small>${CLASSES[member.info?.cls]?.name || member.info?.cls || 'Classe'} · Nv ${member.info?.level || 1}${member.host ? ' · Anfitrião' : ''}</small><em>${room.phase === 'lobby' ? (member.ready ? 'Pronto' : 'Aguardando') : 'Na incursão'}</em></div>`).join('')}</div>
@@ -126,7 +128,12 @@ export class Hub {
         <div class="dim sm">Ao explorar um mapa você vira anfitrião e recebe um código de sala (botão <b>Convidar</b> no jogo). Para entrar na sala de alguém, digite o código:</div>
         <div class="row gap"><input id="rm-code" maxlength="4" placeholder="ABCD" value="${inv ? inv.toUpperCase() : ''}"><button class="btn sm" id="rm-join">Entrar na sala</button></div>
       </div>`;
-    body.innerHTML = (online ? roomPanel : '<p class="dim sm">Modo offline: para jogar com amigos, rode o jogo com <b>node server.js</b>.</p>') + `<p class="dim">Escolha uma zona. Saqueie, destrua os ninhos, mate o boss e <b>volte ao acampamento para extrair</b> o loot. Morrer = perder a mochila.</p>
+    body.innerHTML = (online ? roomPanel : '<p class="dim sm">Modo offline: para jogar com amigos, rode o jogo com <b>node server.js</b>.</p>') + `<div class="expedition-picker" role="group" aria-label="Modo de jogo">
+      <button data-mode="arcade" aria-pressed="${!simulation}"><b>Arcade</b><small>Combate rápido • hordas e combos</small></button>
+      <button data-mode="sim" aria-pressed="${simulation}"><b>Simulador</b><small>Fome, sede, fadiga e noites escuras</small></button>
+    </div>
+    ${simulation ? '<p class="dim sm">Saqueie 5 locais e sobreviva à noite. Pare para descansar. Coma [3] e beba [4]. Provisões e perícia duram uma expedição.</p>' : ''}
+    <p class="dim">${simulation ? 'Extraia quando quiser ou enfrente a colmeia para limpar a zona.' : 'Destrua os ninhos, a colmeia e o chefe.'} <b>Volte à base para extrair o loot.</b> A cada 5 saques, +18 XP e busca mais rápida até o grau 4.</p>
       ${MAPS.map((m, i) => {
         const un = this.mapUnlocked(i), cl = p.cleared.includes(m.id);
         const theme = { city: 'Cidade', suburb: 'Subúrbio', port: 'Porto', military: 'Militar' }[m.theme];
@@ -134,7 +141,7 @@ export class Hub {
         return `<div class="map-card ${un ? '' : 'locked'} ${cl ? 'cleared' : ''} t-${m.theme}">
           <div class="mc-head"><div class="mc-name">${m.name}</div><div class="mc-lvl">Nv recomendado ${m.level}</div></div>
           <div class="mc-desc">${m.desc}</div>
-          <div class="mc-info">${icon(m.theme === 'city' ? 'cidade' : m.theme === 'suburb' ? 'suburbio' : m.theme === 'port' ? 'porto' : 'militar')} ${theme} · ${icon('ninho')} ${m.nests} ninhos · ${icon('boss')} Boss: <b>${m.boss.name}</b></div>
+          <div class="mc-info">${icon(m.theme === 'city' ? 'cidade' : m.theme === 'suburb' ? 'suburbio' : m.theme === 'port' ? 'porto' : 'militar')} ${theme} · ${expedition(m, simulation).blocks} × ${expedition(m, simulation).blocks} quadras · ${icon('ninho')} ${m.nests} ninhos · ${icon('boss')} Boss: <b>${m.boss.name}</b></div>
           <div class="mc-info dim">Zumbis: ${types}</div>
           <div class="mc-foot">
             ${cl ? `<span class="ok">${icon('check')} Zona limpa</span>` : un ? '' : `<span class="warn">${icon('cadeado')} Limpe "${MAPS[i - 1].name}" ou alcance Nv ${m.level}</span>`}
@@ -142,6 +149,13 @@ export class Hub {
           </div>
         </div>`;
       }).join('')}`;
+    body.querySelectorAll('[data-mode]').forEach(b => {
+      b.disabled = !!room && !room.host;
+      b.onclick = () => {
+        this.survival = b.dataset.mode === 'sim';
+        this.renderMaps(body);
+      };
+    });
     const jb = body.querySelector('#rm-join');
     if (jb) jb.onclick = () => { const c = body.querySelector('#rm-code').value; if (c.trim().length === 4) this.app.joinRoom(c); else toast('Digite o código de 4 letras', 'warn'); };
     const ready = body.querySelector('#room-ready');
@@ -150,7 +164,7 @@ export class Hub {
     if (copy) copy.onclick = () => navigator.clipboard.writeText(net.room?.code || '').then(() => toast('Código de convite copiado.')).catch(() => toast('Não foi possível copiar o convite.', 'warn'));
     body.querySelectorAll('[data-go]').forEach((b) => b.onclick = () => {
       sfx.click();
-      const map = MAPS.find((m) => m.id === b.dataset.go);
+      const map = expedition(MAPS.find((m) => m.id === b.dataset.go), simulation);
       if (net.room) this.startPartyGame(map);
       else this.app.startGame(map);
     });
@@ -161,7 +175,7 @@ export class Hub {
     if (!net.room?.host || !net.room.allReady) { toast('Aguarde todos os jogadores marcarem Pronto.', 'dim'); return; }
     const seed = (Math.random() * 1e9) | 0;
       try {
-        await net.startRoom(map.id, seed);
+        await net.startRoom(map.roomId, seed);
         const peers = (net.room.players || []).filter((x) => x.id !== net.id).map((x) => ({ id: x.id, info: x.info }));
         this.app.startGame(map, { seed, coop: { role: 'host', code: net.room.code, join: { peers } } });
       }

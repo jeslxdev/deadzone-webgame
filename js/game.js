@@ -1,3 +1,4 @@
+import { Survival, supplies, provisionNames, rankAt, lootXp } from './expedition.js';
 // ============================================================
 //  PARTIDA — loop principal no mapa (mundo livre)
 // ============================================================
@@ -37,6 +38,7 @@ export class Game {
     this.app = app;
     this.profile = profile;
     this.mapDef = mapDef;
+    this.survival = mapDef.survival ? new Survival() : null;
     this.presenceTimer = 0;
     this.setGamePresence(true);
     this.time = 0;
@@ -50,7 +52,8 @@ export class Game {
     scene.fog = new THREE.Fog(C.fog, 45, 110);
     this.camera = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.5, 400);
 
-    scene.add(new THREE.HemisphereLight(C.ambient, 0x2a241e, 1.7));
+    this.skyLight = new THREE.HemisphereLight(C.ambient, 0x2a241e, 1.7);
+    scene.add(this.skyLight);
     const sun = (this.sun = new THREE.DirectionalLight(C.sun, 2.3));
     sun.castShadow = true;
     sun.shadow.mapSize.set(lowPower ? 1024 : 2048, lowPower ? 1024 : 2048);
@@ -108,7 +111,7 @@ export class Game {
 
     this.hud = new HUD(this);
     if (isTouch) { this.touch = new TouchControls(this); this.resize(innerWidth, innerHeight); }
-    this.hud.banner(mapDef.name, 'map', `Destrua os ${this.world.nests.length - 1} ninhos e a Colmeia Mãe`);
+    this.hud.banner(mapDef.name, 'map', this.survival ? 'Busque provisões e sobreviva à noite' : `Destrua os ${this.world.nests.length - 1} ninhos e a Colmeia Mãe`);
     this.world.computeField(this.player.pos.x, this.player.pos.z, this.flow);
   }
 
@@ -170,7 +173,7 @@ export class Game {
 
   spawnInitial() {
     const w = this.world;
-    const count = Math.round(((w.size * w.size) / 470) * this.mapDef.density);
+    const count = Math.min(MAX_ZOMBIES - 24, Math.round(w.size ** 2 / 470 * this.mapDef.density));
     this.initialCount = count;
     let made = 0;
     while (made < count) {
@@ -503,33 +506,40 @@ export class Game {
     if (item.kind === 'weapon' && item.rarity >= 3) sfx.rare(); else sfx.pickup();
   }
 
-  lootContainer(c) {
-    if (this.coop && this.coop.isClient) {
-      this.world.markLooted(c);
-      this.run.looted++; sfx.loot();
-      const ci = this.world.containers.indexOf(c);
-      net.sendTo(net.room.hostId, { k: 'loot', ci, cls: this.profile.cls, sor: this.profile.attrs.sor, own: auth.on ? 1 : 0 });
-      if (auth.on) this.claim({ kind: 'loot', ctype: c.type, idx: ci }, c.x, c.z, 1.6, true);
-      else this.gainXp(4);
-      return;
-    }
+  async lootContainer(c) {
+    if (c.looted || c.pending) return;
+    const ci = this.world.containers.indexOf(c);
     if (auth.on) {
-      this.world.markLooted(c);
-      this.run.looted++;
-      sfx.loot();
-      this.claim({ kind: 'loot', ctype: c.type, idx: this.world.containers.indexOf(c) }, c.x, c.z, 1.6, true);
+      c.pending = true;
+      const reward = await this.claim({ kind: 'loot', ctype: c.type, idx: ci }, c.x, c.z, 1.6, true);
+      c.pending = false;
+      if (this.disposed || this.ended) return;
+      if (!reward) return this.hud.toast('Saque não confirmado. Tente novamente.', 'warn');
+    }
+    if (!c.looted) this.world.markLooted(c);
+    const count = ++this.run.looted;
+    sfx.loot();
+    if (this.survival) {
+      const sim = this.survival, before = sim.food + sim.water;
+      sim.collect(c.type);
+      this.hud.toast(before === sim.food + sim.water ? 'Reserva cheia' : 'Provisões • ' + provisionNames[supplies[c.type]], 'loot');
+    }
+    if (count % 5 === 0) {
+      const bonus = count <= 20 ? ' • Busca ' + rankAt(count) + ' / 4' : '';
+      this.hud.toast('Exploração +18 XP' + bonus, 'loot');
+    }
+    if (!auth.on) this.gainXp(lootXp(c.type, count));
+    if (this.coop?.isClient) {
+      net.sendTo(net.room.hostId, { k: 'loot', ci, cls: this.profile.cls, sor: this.profile.attrs.sor, own: auth.on ? 1 : 0 });
       return;
     }
+    if (auth.on) return;
     const items = c.type === 'tesouro' ? this.treasureLoot() : rollLoot(c.type, this.mapDef.level, this.profile);
-    this.world.markLooted(c);
-    this.run.looted++;
-    sfx.loot();
     const max = this.player.stats.bagSlots;
     for (const it of items) {
       if (addToBag(this.bag, it, max)) this.announceItem(it);
       else this.dropItem(it, c.x, c.z, 1.6);
     }
-    this.gainXp(4);
     this.hud.refreshBag();
   }
 
@@ -545,9 +555,10 @@ export class Game {
     const p = this.player.pos;
     let best = null, bd = Infinity;
     for (const c of this.world.containers) {
-      if (c.looted) continue;
+      if (c.looted || c.pending) continue;
       const d = Math.hypot(c.x - p.x, c.z - p.z);
-      if (d < c.radius && d < bd) { bd = d; best = { kind: 'container', c, label: `Saquear ${c.def.name}`, time: c.def.time }; }
+      if (d < c.radius && d < bd) { bd = d; best = { kind: 'container', c, label: 'Saquear ' + c.def.name + (this.survival ? ' • ' + provisionNames[supplies[c.type]] : ''),
+        time: +(c.def.time * (this.survival ? 1.25 : 1) / (1 + 0.1 * rankAt(this.run.looted))).toFixed(2) }; }
     }
     const e = this.world.extraction;
     const de = Math.hypot(e.x - p.x, e.z - p.z);
@@ -758,10 +769,10 @@ export class Game {
     this.sun.position.set(p.x - 22, 45, p.z + 18);
     this.sun.target.position.set(p.x, 0, p.z);
     this.playerLight.position.set(p.x, 3.2, p.z + 0.5);
-    // só o prédio entre a câmera e o personagem fica transparente;
-    // sem a janela circular pontilhada ao redor do personagem
-    this.world.updateOcclusion(c, p, dt);
-    updateOcclusionWindow(c, p, false);
+    // A posição de navegação não inclui a altura dos saltos e das plataformas.
+    const feet = pl.rig.root.position;
+    this.world.updateOcclusion(c, feet, dt);
+    updateOcclusionWindow(c, feet, true);
 
     // Mira = interseção do mouse com plano y=1
     const ndc = new THREE.Vector2((inp.mx / innerWidth) * 2 - 1, -(inp.my / innerHeight) * 2 + 1);
@@ -833,12 +844,33 @@ export class Game {
     this.sun.position.set(p.x - 22, 45, p.z + 18);
     this.sun.target.position.set(p.x, 0, p.z);
     this.playerLight.position.set(p.x, 3.2, p.z + 0.5);
+    this.world.updateOcclusion(c, p, dt, true);
     updateOcclusionWindow(c, p, false); // nada fica transparente em 1ª pessoa
   }
 
   get uiBlocking() { return this.paused || this.invOpen || !!this.ended; }
 
   // ---------- Loop ----------
+  consume(item) {
+    if (this.uiBlocking || this.player.dead || !this.survival) return;
+    if (!this.survival.use(item)) this.hud.toast(this.survival[item] ? 'Ainda não precisa.' : 'Sem provisões.', 'warn');
+  }
+
+  updateSurvival(dt) {
+    const s = this.survival, p = this.player;
+    if (this.input.pressed('Digit3')) this.consume('food');
+    if (this.input.pressed('Digit4')) this.consume('water');
+    const tired = s.fatigue >= 90, critical = s.critical;
+    const hurt = s.tick(dt, this.time, this.playerInSafeZone(), this.bag.length / p.stats.bagSlots);
+    const daylight = clamp(0.5 + 1.8 * Math.cos((s.hour - 12) * Math.PI / 12), 0, 1);
+    this.sun.intensity = 0.16 + 2.14 * daylight;
+    this.skyLight.intensity = 0.35 + 1.35 * daylight;
+    this.scene.fog.far = 48 + 62 * daylight;
+    if (!tired && s.fatigue >= 90) this.hud.toast('Exausto • pare para recuperar a esquiva', 'warn');
+    if (!critical && s.critical) this.hud.toast(s.hunger >= 100 ? 'Fome crítica • coma [3]' : 'Sede crítica • beba [4]', 'warn');
+    if (hurt) p.takeDamage(p.stats.maxHp * 0.035);
+  }
+
   update(dt) {
     const inp = this.input;
     if (inp.pressed('Escape')) {
@@ -855,6 +887,7 @@ export class Game {
       if (this.hitStopT > 0) { this.hitStopT -= dt; dt *= 0.06; }
       this.time += dt;
       this.world.update(dt);
+      if (this.survival && !this.player.dead && !this.ended) this.updateSurvival(dt);
       this.player.update(dt, inp);
       this.flowT -= dt;
       const pc = this.world.cellOf(this.player.pos.x, this.player.pos.z);

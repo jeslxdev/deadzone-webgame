@@ -1,3 +1,4 @@
+export { lootXp } from './expedition.js';
 // ============================================================
 //  RPG — perfis, atributos, progressão, itens e loot
 // ============================================================
@@ -303,8 +304,20 @@ export function rollLoot(containerType, mapLevel, profile) {
     const cls = Math.random() < 0.7 ? profile.cls : (profile.cls === 'atirador' ? 'samurai' : 'atirador');
     items.push(randomWeapon(cls, mapLevel, st.luck, tier, C.minRarity || 0));
   }
+  // O primeiro espaço costuma refletir o local. Os demais mantêm o sorteio de raridade.
+  const pool = {
+    lixeira: ['sucata', 'enlatado'], caixa: ['enlatado', 'bateria', 'sucata'],
+    carro: ['bateria', 'combustivel', 'fita'], armario: ['bandagem', 'medkit', 'dinheiro'],
+    militar: ['medkit', 'eletronico', 'remedios'], cofre: ['joia', 'relogio', 'dinheiro'],
+  }[containerType];
   const n = randi(C.rolls[0], C.rolls[1]);
-  for (let i = 0; i < n; i++) {
+  const themed = pool && Math.random() < 0.65;
+  if (themed) {
+    const id = pick(pool);
+    items.push({ uid: uid(), kind: CONSUMABLES[id] ? 'consumable' : 'valuable', id, qty: 1 });
+  }
+  const remaining = themed ? n - 1 : n;
+  for (let i = 0; i < remaining; i++) {
     if (Math.random() < 0.16) {
       items.push({ uid: uid(), kind: 'consumable', id: Math.random() < 0.7 ? 'bandagem' : 'medkit', qty: 1 });
     } else {

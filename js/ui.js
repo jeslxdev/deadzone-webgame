@@ -1,3 +1,4 @@
+import { rankAt } from './expedition.js';
 // ============================================================
 //  INTERFACE — HUD da partida, minimapa, mochila, atributos
 // ============================================================
@@ -77,6 +78,12 @@ export class HUD {
         <div class="hud-name"><span class="cls-ic">${icon(cls.icon)}</span> ${escapeHtml(p.name)} <span class="lvl">Nv <b id="h-lvl">${p.level}</b></span></div>
         <div class="bar hp"><div class="fill" id="h-hp"></div><span id="h-hpt"></span></div>
         <div class="bar xp"><div class="fill" id="h-xp"></div><span id="h-xpt"></span></div>
+        <div class="expedition-status">
+          <div id="search-rank"></div>
+          ${game.survival ? `<div id="needs"></div><div class="supplies">
+            <button id="eat"></button><button id="drink"></button>
+          </div>` : ''}
+        </div>
       </div>
       <div class="party panel hidden" id="h-party"></div>
       <div class="hud-top">
@@ -127,6 +134,14 @@ export class HUD {
     document.getElementById('screens').appendChild(this.root);
     this.$ = (id) => this.root.querySelector('#' + id);
     this.els = {};
+    this.searchRank = this.$('search-rank');
+    if (game.survival) {
+      this.needs = this.$('needs');
+      this.eat = this.$('eat');
+      this.drink = this.$('drink');
+      this.eat.onclick = () => game.consume('food');
+      this.drink.onclick = () => game.consume('water');
+    }
     for (const id of ['h-hp', 'h-hpt', 'h-xp', 'h-xpt', 'h-lvl', 'h-obj', 'h-boss', 'h-bossn', 'h-bossf', 's-wic', 's-wtxt', 'h-bag', 'h-bagv', 'h-kills', 'h-prompt', 'h-banner', 'h-vig', 'h-safe', 'c-1', 'c-2', 'h-help', 'h-combo', 'h-party']) this.els[id] = this.$(id);
     this.mm = this.$('minimap').getContext('2d');
     this.buildMinimapBase();
@@ -153,6 +168,19 @@ export class HUD {
   // ---------- Atualização ----------
   update(dt) {
     const g = this.g, p = g.player, e = this.els;
+    const count = g.run.looted, rank = rankAt(count), sim = g.survival;
+    if (this.lastLoot !== count || (sim && this.nextStatus <= g.time)) {
+      this.lastLoot = count;
+      this.nextStatus = g.time + 0.2;
+      const clock = sim ? 'Dia ' + sim.day + ' · ' + String(Math.floor(sim.hour)).padStart(2, '0') + 'h' : 'Arcade';
+      this.searchRank.textContent = clock + ' · Busca ' + rank + ' · ' + count + ' saques';
+      if (sim) {
+        this.needs.textContent = 'Fome ' + Math.floor(sim.hunger) + ' · Sede ' + Math.floor(sim.thirst) + ' · Fadiga ' + Math.floor(sim.fatigue);
+        this.needs.classList.toggle('warn', Math.max(sim.hunger, sim.thirst, sim.fatigue) >= 75);
+        this.eat.textContent = '3  Comer ×' + sim.food;
+        this.drink.textContent = '4  Beber ×' + sim.water;
+      }
+    }
     if (g.input.pressed('KeyH')) {
       e['h-help'].classList.toggle('hidden');
       localStorage.setItem('zonamorta.help', e['h-help'].classList.contains('hidden') ? 'off' : 'on');
@@ -188,6 +216,7 @@ export class HUD {
       let html = `<span>${icon('ninho')} Ninhos <b>${dead}/${nests.length}</b></span>`;
       html += `<span>${icon('colmeia')} Colmeia Mãe <b class="${m.alive ? (g.motherShielded() ? 'warn' : 'hl') : 'ok'}">${m.alive ? (g.motherShielded() ? 'PROTEGIDA' : 'VULNERÁVEL') : 'DESTRUÍDA'}</b></span>`;
       html += `<span>${icon('boss')} ${escapeHtml(g.boss ? g.boss.name : g.mapDef.boss.name)} <b class="${g.bossDead ? 'ok' : ''}">${g.bossDead ? 'MORTO' : !g.boss || g.boss.state === 'dormant' ? 'adormecido' : 'ATIVO'}</b></span>`;
+      if (sim && !g.bossAwake) html = '<span><b>' + sim.objective(count) + '</b></span><span>Ninhos ' + dead + '/' + nests.length + '</span>';
       if (g.cleared) html = `<span class="ok"><b>${icon('check')} ZONA LIMPA</b> — volte à base e extraia com o loot</span>`;
       e['h-obj'].innerHTML = html;
       e['h-kills'].textContent = g.run.kills;
@@ -384,6 +413,7 @@ export class HUD {
         <div><span>XP ganho</span><b>${r.xp}</b></div>
         <div><span>Ninhos destruídos</span><b>${r.nests}</b></div>
         <div><span>Contêineres saqueados</span><b>${r.looted}</b></div>
+        ${g.survival ? '<div><span>Amanheceres</span><b>' + g.survival.dawns + '</b></div><div><span>Busca</span><b>' + rankAt(r.looted) + ' / 4</b></div>' : ''}
         <div><span>Tempo</span><b>${mins} min</b></div>
         <div><span>Nível atual</span><b>${g.profile.level}</b></div>
       </div>

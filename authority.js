@@ -208,7 +208,9 @@ function mapUnlocked(p, i) {
   return i === 0 || p.cleared.includes(D.MAPS[i - 1].id) || p.level >= D.MAPS[i].level;
 }
 function startRun(sid, profile, mapId, guest) {
-  const i = D.MAPS.findIndex((m) => m.id === mapId);
+  const survival = mapId.endsWith('-sim');
+  const baseId = survival ? mapId.slice(0, -4) : mapId;
+  const i = D.MAPS.findIndex((m) => m.id === baseId);
   if (i < 0) throw new Error('mapa inválido');
   // convidado de uma sala co-op pode entrar no mapa do anfitrião mesmo sem tê-lo liberado
   if (!mapUnlocked(profile, i) && !(guest && peerSids(sid).size > 1)) throw new Error('mapa bloqueado');
@@ -218,7 +220,7 @@ function startRun(sid, profile, mapId, guest) {
   if (prev) runs.delete(prev);
   profile.stats.runs++;
   const run = {
-    id: uid(), sid, profileId: profile.id, map, lvl: map.level, start: Date.now(), ended: false,
+    id: uid(), sid, profileId: profile.id, map, survival, lvl: map.level, start: Date.now(), ended: false,
     types: new Set([...Object.keys(map.pool), ...map.minibossTypes, map.boss.type]),
     issued: new Map(), loot: new Set(), lastLoot: 0, kills: 0, rank: { elite: 0, miniboss: 0, boss: 0 }, nests: 0, mother: false,
     bossDown: false, cleared: false, treasure: false, assists: { boss: 0, miniboss: 0 }, claims: [],
@@ -297,14 +299,15 @@ function claim(run, p, body) {
       const ctype = KEYOF(body.ctype, D.CONTAINERS, null), idx = clampInt(body.idx, -1, 5000);
       if (!ctype || idx < 0) throw new Error('contêiner inválido');
       if (run.loot.has(idx)) throw new Error('contêiner já saqueado');
-      if (run.loot.size >= 260) throw new Error('saques acima do possível');
+      const blocks = run.map.blocks + (run.survival ? 3 : 1);
+      if (run.loot.size >= Math.max(260, blocks * blocks * 6)) throw new Error('saques acima do possível');
       if (now - run.lastLoot < 600) throw new Error('saque rápido demais');
       if (ctype === 'tesouro' && (!run.cleared || run.treasure)) throw new Error('tesouro indisponível');
       run.loot.add(idx); run.lastLoot = now;
       if (ctype === 'tesouro') run.treasure = true;
       items = R.rollLoot(ctype, lvl, p);
       if (ctype === 'tesouro') items.push(R.randomWeapon(p.cls, lvl + 1, st.luck, 4, 3));
-      xp = 4;
+      xp = R.lootXp(ctype, run.loot.size);
       break;
     }
     case 'nest': {

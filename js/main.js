@@ -1,3 +1,4 @@
+import { roomMap } from './expedition.js';
 // ============================================================
 //  ZONA MORTA — inicialização e gerenciador de telas
 // ============================================================
@@ -10,7 +11,6 @@ import { getProfile, saveProfile, initStore, flushSaves, storeMode, savesSettled
 import { auth } from './auth.js';
 import { getIdentity, requireIdentity, reportDevice } from './identity.js';
 import { net, playerInfo } from './net.js';
-import { MAPS } from './data.js';
 import { icon } from './icons.js';
 import { toast } from './ui.js';
 import { loadModels } from './models.js';
@@ -85,14 +85,14 @@ const app = {
     ld.classList.remove('hidden');
     let seed = opts.seed ?? ((Math.random() * 1e9) | 0), coop = opts.coop || null;
     if (!coop && storeMode() === 'server') {
-      try { const h = await net.host(map.id, seed, playerInfo(this.profile)); coop = { role: 'host', code: h.code }; }
+      try { const h = await net.host(map.roomId || map.id, seed, playerInfo(this.profile)); coop = { role: 'host', code: h.code }; }
       catch (e) { console.warn('co-op indisponível', e); }
     }
     // com servidor: a partida é aberta lá (ele passa a decidir XP, loot e dinheiro)
     if (auth.on) {
       try {
         await savesSettled();
-        await auth.startRun(this.profile, map.id, coop?.role === 'client');
+        await auth.startRun(this.profile, map.roomId || map.id, coop?.role === 'client');
       } catch (e) {
         ld.classList.add('hidden');
         toast('Não foi possível iniciar a partida: ' + e.message, 'warn', 6000);
@@ -118,7 +118,7 @@ const app = {
         this.go('hub', { tab: 'maps' });
         return;
       }
-      const map = MAPS.find((x) => x.id === m.map);
+      const map = roomMap(m.map);
       if (!map) throw new Error('Mapa desconhecido');
       this.invite = null;
       history.replaceState(null, '', location.pathname);
