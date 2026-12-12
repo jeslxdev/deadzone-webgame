@@ -241,7 +241,8 @@ export class Zombie {
     if (this.state === 'dormant') {
       if (!p.dead && dist < this.R.aggro) this.wake();
     } else if (!this.aggro && !p.dead) {
-      if (dist < this.R.aggro && (dist < 5 || w.hasLOS(this.pos.x, this.pos.z, p.pos.x, p.pos.z))) this.wake();
+      const alert = g.survival && p.quiet ? 0.55 : 1;
+      if (dist < this.R.aggro * alert && (dist < 5 * alert || w.hasLOS(this.pos.x, this.pos.z, p.pos.x, p.pos.z))) this.wake();
     }
     const playerSafe = g.inSafe(p.pos);
     if (p.dead || (playerSafe && this.rank !== 'boss')) { if (this.aggro && dist > 2) { this.aggro = false; this.state = 'wander'; this.wanderTarget = null; } }

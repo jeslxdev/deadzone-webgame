@@ -65,6 +65,7 @@ class RemotePlayer {
     this.hp = s.hp; this.mhp = s.mhp; this.level = s.lvl;
     if (s.dead && !this.dead) { this.dead = true; toast(`${icon('caveira')} ${escapeHtml(this.name)} caiu!`, 'warn'); }
     if (!s.dead) this.dead = false;
+    this.quiet = !!s.quiet;
     if (s.w) this.setWeapon({ base: s.w[0], rarity: s.w[1] });
     if (s.at !== this.atk) { this.atk = s.at; this.attackAnim = 1; this.swingDir = s.sd || -this.swingDir; this.remoteSwing(); }
     if (s.sh !== this.shot) { this.shot = s.sh; this.remoteShot(); }
@@ -192,7 +193,7 @@ export class Coop {
   ownState() {
     const p = this.g.player, w = this.g.profile.equipped;
     return {
-      k: 'p', x: r1(p.pos.x), z: r1(p.pos.z), f: Math.round(p.facing * 100) / 100, sp: r1(Math.hypot(p.vel.x, p.vel.z)),
+      k: 'p', quiet: !!p.quiet, x: r1(p.pos.x), z: r1(p.pos.z), f: Math.round(p.facing * 100) / 100, sp: r1(Math.hypot(p.vel.x, p.vel.z)),
       at: p.netAtk, sd: p.swingDir, sh: p.netShot, hp: Math.round(p.hp), mhp: p.stats.maxHp, lvl: this.g.profile.level,
       dead: p.dead ? 1 : 0, w: [w.base, w.rarity], spin: p.spinT > 0 ? 1 : 0, ly: r1((p.leapY || 0) + (p.y || 0)),
     };

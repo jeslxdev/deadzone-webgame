@@ -1,3 +1,4 @@
+import { groundDirection } from './expedition.js';
 // ============================================================
 //  JOGADOR — movimento, combate (Atirador / Samurai), skills
 // ============================================================
@@ -174,6 +175,10 @@ export class Player {
     if (input.key('KeyA')) mx -= 1;
     if (input.key('KeyD')) mx += 1;
     let analog = 1;
+    if (!mx && !mz && input.enabled && input.pad) {
+      [mx, mz] = input.pad.move;
+      analog = Math.hypot(mx, mz);
+    }
     if (!mx && !mz && input.moveVec) { [mx, mz] = input.moveVec; analog = Math.min(1, Math.max(0.35, Math.hypot(mx, mz))); } // joystick de toque
     if (mx || mz) { this.moveTarget = null; const l = Math.hypot(mx, mz); mx = (mx / l) * analog; mz = (mz / l) * analog; }
     else if (this.moveTarget) {
@@ -186,6 +191,8 @@ export class Player {
         [mx, mz] = dir;
       }
     }
+    if (g.survival && !g.fps && !this.moveTarget && (mx || mz))
+      [mx, mz] = groundDirection(mx, mz, true);
     if (g.fps && (mx || mz) && !this.moveTarget) { // 1ª pessoa: W = para onde olha
       const yaw = g.fpsYaw, fx = Math.sin(yaw), fz = Math.cos(yaw), rx = -Math.cos(yaw), rz = Math.sin(yaw);
       const fwd = -mz, side = mx;
@@ -195,6 +202,9 @@ export class Player {
 
     let speed = this.stats.speed * (this.spinT > 0 ? 0.85 : 1) * (this.isGun && input.mouseDown(0) ? 0.85 : 1) * (this.adrenT > 0 ? 1.3 : 1) * (this.flurry || this.heavy ? 0.3 : 1);
     if (g.survival) {
+      if (input.pressed('KeyZ') && !g.uiBlocking) this.sneaking = !this.sneaking;
+      this.quiet = !!this.sneaking && !this.airborne && this.dashT <= 0 && this.atkCd <= 0 && this.heavyCd <= 0;
+      if (this.quiet) speed *= 0.56;
       g.survival.moving = !!(mx || mz || this.dashT > 0);
       speed *= g.survival.pace;
     }
@@ -321,6 +331,12 @@ export class Player {
     this.facing = angleLerp(this.facing, face, Math.min(1, dt * 18));
 
     this.animate(dt, moving ? speed : 0);
+    if (this.quiet) {
+      rig.body.position.y -= 0.072;
+      rig.torso.rotation.x += 0.18;
+      for (const leg of [rig.legL, rig.legR]) leg.rotation.x -= 0.32;
+      for (const knee of [rig.kneeL, rig.kneeR]) knee.rotation.x += 0.52;
+    }
     if (g.fps) rig.torso.rotation.y = 0; // 1ª pessoa: tronco não gira para dentro da câmera (braços seguem o golpe)
     rig.root.position.set(this.pos.x, (this.leapY || 0) + this.y, this.pos.z);
     rig.root.rotation.y = this.spinT > 0 ? g.time * 22 : this.facing + (this.atkKind === 'spin' ? this.spinAng : 0);

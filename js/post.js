@@ -81,6 +81,7 @@ export function createPost(renderer) {
       if (!setting('cinema')) { renderer.render(scene, camera); return; }
       if (!composer) build();
       renderPass.scene = scene; renderPass.camera = camera;
+      grade.uniforms.saturation.value = scene.userData.saturation ?? 0.86;
       grade.uniforms.time.value = ((performance.now() - t0) / 1000) % 100;
       composer.render();
     },

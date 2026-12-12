@@ -36,10 +36,10 @@ export class Input {
     addEventListener('contextmenu', this._cm);
     addEventListener('blur', this._blur);
   }
-  key(c) { return this.enabled && this.keys.has(c); }
-  pressed(c) { return this.enabled && this.justPressed.has(c); }
-  mouseDown(b) { return this.enabled && this.buttons.has(b); }
-  clicked(b) { return this.enabled && this.justClicked.has(b); }
+  key(c) { return this.enabled && (this.keys.has(c) || !!this.pad?.held.has(c)); }
+  pressed(c) { return this.enabled && (this.justPressed.has(c) || !!this.pad?.pressed.has(c)); }
+  mouseDown(b) { return this.enabled && (this.buttons.has(b) || (b === 0 && !!this.pad?.attack) || (b === 2 && !!this.pad?.heavy)); }
+  clicked(b) { return this.enabled && (this.justClicked.has(b) || (b === 0 && !!this.pad?.hit[7]) || (b === 2 && !!this.pad?.hit[6])); }
   endFrame() { this.justPressed.clear(); this.justClicked.clear(); this.wheel = 0; this.lookDX = 0; this.lookDY = 0; }
   dispose() {
     removeEventListener('keydown', this._kd);

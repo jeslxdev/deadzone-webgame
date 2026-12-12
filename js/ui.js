@@ -80,7 +80,7 @@ export class HUD {
         <div class="bar xp"><div class="fill" id="h-xp"></div><span id="h-xpt"></span></div>
         <div class="expedition-status">
           <div id="search-rank"></div>
-          ${game.survival ? `<div id="needs"></div><div class="supplies">
+          ${game.survival ? `<div id="needs">${['Fome','Sede','Fadiga'].map(label => '<div><span>' + label + '</span><b></b><i></i></div>').join('')}</div><div class="supplies">
             <button id="eat"></button><button id="drink"></button>
           </div>` : ''}
         </div>
@@ -108,12 +108,18 @@ export class HUD {
         <div>${icon('caveira')} <b id="h-kills">0</b> abates</div>
       </div>
       <div class="hud-help panel" id="h-help">
-        <b>Controles</b><br>
+        <div class="pad-guide"><b>Controle Xbox</b><br>
+        Analógico E mover · D mirar · RS câmera · ${game.survival ? "LS furtivo · LB + LS ajuda" : "LS ajuda"}<br>
+        RT atacar · LT ataque pesado · A pular · B esquivar<br>
+        X segurar para saquear · Y trocar · RB recarregar<br>
+        LB + A/B/X/Y habilidades · View mochila · Menu pausa<br>
+        ↑ bandagem · ↓ kit médico · ← comer · → beber</div>
+        <div class="keyboard-guide"><b>Controles</b><br>
         WASD mover · Mouse mirar · LMB atacar/combo · RMB ataque pesado<br>
         Q F G V habilidades · Shift dash · Espaço pular · Shift+RMB ou botão do meio: mover até<br>
         R recarregar · X trocar arma (fogo ⇄ lâmina) · E saquear (segure)<br>
         1 bandagem · 2 kit médico · Tab mochila · Y trava câmera · Scroll zoom · M som · Esc pausa
-        <div class="dim">(H esconde esta ajuda)</div>
+        <div class="dim">${game.survival ? "Z furtivo · " : ""}H esconde esta ajuda</div></div>
       </div>
       <div class="combo hidden" id="h-combo"><b>0</b><span>COMBO</span><div class="cb-mult"></div><div class="cb-track"><div class="cb-bar"></div></div></div>
       <div class="prompt hidden" id="h-prompt"></div>
@@ -134,9 +140,12 @@ export class HUD {
     document.getElementById('screens').appendChild(this.root);
     this.$ = (id) => this.root.querySelector('#' + id);
     this.els = {};
+    this.root.classList.toggle('survival-ui', !!game.survival);
+    this.slotLabels = [...this.root.querySelectorAll('.hud-bottom .s-key')];
+    this.keyboardLabels = this.slotLabels.map(el => el.textContent);
     this.searchRank = this.$('search-rank');
     if (game.survival) {
-      this.needs = this.$('needs');
+      this.needs = [...this.$('needs').children];
       this.eat = this.$('eat');
       this.drink = this.$('drink');
       this.eat.onclick = () => game.consume('food');
@@ -169,16 +178,27 @@ export class HUD {
   update(dt) {
     const g = this.g, p = g.player, e = this.els;
     const count = g.run.looted, rank = rankAt(count), sim = g.survival;
+    const usingPad = document.body.classList.contains('using-pad');
+    if (usingPad !== this.padLabels) {
+      this.padLabels = usingPad;
+      const labels = usingPad ? ['RT','LB+A','LB+B','LB+X','LB+Y','LT','B','↑','↓'] : this.keyboardLabels;
+      this.slotLabels.forEach((el, i) => { el.textContent = labels[i]; });
+      this.nextStatus = 0;
+    }
     if (this.lastLoot !== count || (sim && this.nextStatus <= g.time)) {
       this.lastLoot = count;
       this.nextStatus = g.time + 0.2;
-      const clock = sim ? 'Dia ' + sim.day + ' · ' + String(Math.floor(sim.hour)).padStart(2, '0') + 'h' : 'Arcade';
-      this.searchRank.textContent = clock + ' · Busca ' + rank + ' · ' + count + ' saques';
+      const clock = sim ? 'Dia ' + sim.day + ' · ' + String(Math.floor(sim.hour)).padStart(2, '0') + ':' + String(Math.floor((sim.hour % 1) * 60)).padStart(2, '0') : 'Arcade';
+      this.searchRank.textContent = clock + ' · Busca ' + rank + ' · ' + count + ' saques' + (p.quiet ? ' · Furtivo' : '');
       if (sim) {
-        this.needs.textContent = 'Fome ' + Math.floor(sim.hunger) + ' · Sede ' + Math.floor(sim.thirst) + ' · Fadiga ' + Math.floor(sim.fatigue);
-        this.needs.classList.toggle('warn', Math.max(sim.hunger, sim.thirst, sim.fatigue) >= 75);
-        this.eat.textContent = '3  Comer ×' + sim.food;
-        this.drink.textContent = '4  Beber ×' + sim.water;
+        [sim.hunger, sim.thirst, sim.fatigue].forEach((value, i) => {
+          const row = this.needs[i];
+          row.querySelector('b').textContent = Math.floor(value) + '%';
+          row.style.setProperty('--level', value + '%');
+          row.classList.toggle('danger', value >= 75);
+        });
+        this.eat.textContent = (usingPad ? '←' : '3') + '  Comer ×' + sim.food;
+        this.drink.textContent = (usingPad ? '→' : '4') + '  Beber ×' + sim.water;
       }
     }
     if (g.input.pressed('KeyH')) {
@@ -475,6 +495,15 @@ export class HUD {
     ctx.restore();
     // vista da câmera
     ctx.strokeStyle = 'rgba(255,255,255,0.25)'; ctx.lineWidth = 1;
+    if (g.camera.isOrthographicCamera) {
+      ctx.save();
+      ctx.translate(X(g.cam.target.x), Z(g.cam.target.z));
+      ctx.rotate(-Math.PI / 4);
+      const hw = g.camera.right * k, hh = g.camera.top * k / Math.sin(g.cam.pitch);
+      ctx.strokeRect(-hw, -hh, hw * 2, hh * 2);
+      ctx.restore();
+      return;
+    }
     const cw = g.cam.dist * 1.1 * k, ch = g.cam.dist * 0.75 * k;
     ctx.strokeRect(X(g.cam.target.x) - cw, Z(g.cam.target.z) - ch, cw * 2, ch * 2);
   }

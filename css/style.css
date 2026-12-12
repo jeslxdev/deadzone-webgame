@@ -636,3 +636,24 @@ body[data-touch] #menu .mm-panel { touch-action: pan-y; }
   .expedition-status { font-size:11px; }
   .expedition-picker button { padding:8px; }
 }
+
+.pad-guide, .using-pad .keyboard-guide { display: none; }
+.using-pad .pad-guide { display: block; }
+body.using-pad :is(button, input, select):focus { outline: 3px solid var(--gold); outline-offset: -3px; }
+
+.survival-ui .panel, .survival-ui .modal-box {
+  background: linear-gradient(110deg, #1b201efa, #101413eb);
+  border: 1px solid #606356; border-radius: 2px;
+}
+.survival-ui #search-rank { color:#dcc38a; font-variant-numeric:tabular-nums; }
+.survival-ui #needs { display:flex; gap:8px; margin:5px 0 8px; }
+.survival-ui #needs > div { flex:1; color:#d2d3c6; --tone:#d3aa61; }
+.survival-ui #needs b { float:right; font-variant-numeric:tabular-nums; }
+.survival-ui #needs i { display:block; clear:both; height:4px; margin-top:3px; background:linear-gradient(to right,var(--tone) var(--level),#40453d var(--level)); }
+.survival-ui #needs > .danger { --tone:#dc5b47; color:#ff9c89; }
+.survival-ui #m-inv .item { border-radius:1px; background:#242824; border-bottom:1px solid #50554b; }
+#hud.survival-ui .party { top:215px; }
+@media(max-width:800px) {
+  .survival-ui #needs { gap:4px; }
+  .survival-ui #needs b { display:block; float:none; }
+}

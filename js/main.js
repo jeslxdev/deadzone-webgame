@@ -1,3 +1,4 @@
+import { updateController } from './gamepad.js';
 import { roomMap } from './expedition.js';
 // ============================================================
 //  ZONA MORTA — inicialização e gerenciador de telas
@@ -181,7 +182,7 @@ function frame(t) {
   fpsAcc += dt; fpsN++;
   if (fpsAcc > 1) { app.fps = Math.round(fpsN / fpsAcc); fpsAcc = 0; fpsN = 0; }
   if (app.screen) {
-    try { app.screen.update(dt); app.screen.render(); }
+    try { updateController(app, dt); app.screen.update(dt); app.screen.render(); }
     catch (e) { console.error(e); if (!app._errShown) { app._errShown = true; toast('Erro: ' + e.message, 'warn', 8000); } }
   }
   requestAnimationFrame(frame);

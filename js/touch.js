@@ -1,3 +1,4 @@
+import { groundDirection } from './expedition.js';
 // ============================================================
 //  CONTROLES DE TOQUE (celular / tablet)
 //  · Joystick flutuante à esquerda: movimento analógico
@@ -152,6 +153,7 @@ export class TouchControls {
       if (best) { const dx = best.x - p.x, dz = best.z - p.z, d = Math.hypot(dx, dz) || 1; dir = [dx / d, dz / d]; tx = best.x; tz = best.z; }
       else if (inp.moveVec) { const d = Math.hypot(...inp.moveVec) || 1; dir = [inp.moveVec[0] / d, inp.moveVec[1] / d]; }
     }
+    if (dir && tx === null && g.survival && !g.fps) dir = groundDirection(...dir, true);
     if (dir) this.lastDir = dir;
     this.target = tx != null ? { x: tx, z: tz } : null;
     inp.aim.x = tx ?? p.x + this.lastDir[0] * 6;

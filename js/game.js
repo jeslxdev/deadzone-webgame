@@ -1,4 +1,4 @@
-import { Survival, supplies, provisionNames, rankAt, lootXp } from './expedition.js';
+import { groundDirection, Survival, supplies, provisionNames, rankAt, lootXp } from './expedition.js';
 // ============================================================
 //  PARTIDA — loop principal no mapa (mundo livre)
 // ============================================================
@@ -50,7 +50,11 @@ export class Game {
     const scene = (this.scene = new THREE.Scene());
     scene.background = new THREE.Color(C.sky);
     scene.fog = new THREE.Fog(C.fog, 45, 110);
-    this.camera = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.5, 400);
+    this.perspective = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.5, 400);
+    this.overhead = this.survival ? new THREE.OrthographicCamera(-12, 12, 8, -8, 0.1, 180) : this.perspective;
+    this.camera = this.overhead;
+    this.camera.aspect = innerWidth / innerHeight;
+    if (this.survival) scene.userData.saturation = 0.63;
 
     this.skyLight = new THREE.HemisphereLight(C.ambient, 0x2a241e, 1.7);
     scene.add(this.skyLight);
@@ -64,6 +68,14 @@ export class Game {
     scene.add(sun, sun.target);
     this.playerLight = new THREE.PointLight(0xffe2c0, 14, 16, 1.3);
     scene.add(this.playerLight);
+    if (this.survival) {
+      this.dayFog = scene.fog.color.clone();
+      this.daySky = scene.background.clone();
+      this.daySun = sun.color.clone();
+      this.cover = 0;
+      this.beam = new THREE.SpotLight(0xffe5bc, 0, 10, 0.48, 0.75, 1.4);
+      scene.add(this.beam, this.beam.target);
+    }
 
     this.seed = opts.seed ?? ((Math.random() * 1e9) | 0);
     this.world = createWorld(scene, mapDef, this.seed);
@@ -95,7 +107,7 @@ export class Game {
     this.hordeT = rand(60, 90);
     this.autosaveT = 30;
 
-    this.cam = { target: this.player.pos.clone(), dist: isTouch ? 27 : 34, pitch: 0.98, locked: true };
+    this.cam = { target: this.player.pos.clone(), dist: this.survival ? 24 : isTouch ? 27 : 34, pitch: this.survival ? 0.59 : 0.98, locked: true };
     this.fps = false; this.fpsYaw = 0; this.fpsPitch = 0; // visão em 1ª pessoa (tecla B / rolar até o fim)
     this.raycaster = new THREE.Raycaster();
     this.aimPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -1.0);
@@ -570,7 +582,7 @@ export class Game {
     const inp = this.input;
     if (this.player.dead) { this.channel = null; this.hud.prompt(null); return; }
     if (this.channel) {
-      const moved = ['KeyW', 'KeyA', 'KeyS', 'KeyD'].some((k) => inp.key(k)) || inp.clicked(2);
+      const moved = inp.pad?.move.some(Boolean) || ['KeyW', 'KeyA', 'KeyS', 'KeyD'].some((k) => inp.key(k)) || inp.clicked(2);
       if (!inp.key('KeyE') || moved) { this.channel = null; }
       else {
         this.channel.t += dt;
@@ -588,7 +600,7 @@ export class Game {
       }
     }
     const it = this.channel ? this.channel.target : this.findInteractable();
-    this.hud.prompt(it ? `<kbd>E</kbd> ${it.label}${this.channel ? '' : ` <span class="dim">(segure ${it.time}s)</span>`}` : null);
+    this.hud.prompt(it ? `<kbd>${inp.pad ? "X" : "E"}</kbd> ${it.label}${this.channel ? '' : ` <span class="dim">(segure ${it.time}s)</span>`}` : null);
     if (!this.channel && it && inp.pressed('KeyE')) {
       this.channel = { target: it, t: 0, dur: it.time / (1 + this.profile.attrs.agi * 0.01) };
     }
@@ -739,7 +751,7 @@ export class Game {
     if (inp.pressed('KeyY')) { cam.locked = !cam.locked; this.hud.toast(cam.locked ? `${icon('camera')} Câmera travada no personagem` : `${icon('camera')} Câmera livre (mouse nas bordas / setas)`, 'dim'); }
     if (inp.key('KeyC')) cam.target.lerp(p, 0.3);
     const pl = this.player;
-    if (cam.locked) {
+    if (cam.locked || inp.pad) {
       // Segue a posição sem deslocamentos adicionais provocados pela mira.
       cam.goal = cam.goal || new THREE.Vector3();
       cam.goal.set(p.x, 0, p.z);
@@ -747,10 +759,12 @@ export class Game {
     }
     else {
       const sp = 32 * (cam.dist / 27) * dt, m = 14;
-      if (inp.mx < m || inp.key('ArrowLeft')) cam.target.x -= sp;
-      if (inp.mx > innerWidth - m || inp.key('ArrowRight')) cam.target.x += sp;
-      if (inp.my < m || inp.key('ArrowUp')) cam.target.z -= sp;
-      if (inp.my > innerHeight - m || inp.key('ArrowDown')) cam.target.z += sp;
+      const [dx, dz] = groundDirection(
+        Number(inp.mx > innerWidth - m || inp.key('ArrowRight')) - Number(inp.mx < m || inp.key('ArrowLeft')),
+        Number(inp.my > innerHeight - m || inp.key('ArrowDown')) - Number(inp.my < m || inp.key('ArrowUp')),
+        this.survival);
+      cam.target.x += dx * sp;
+      cam.target.z += dz * sp;
       const h = this.world.half;
       cam.target.x = clamp(cam.target.x, -h, h); cam.target.z = clamp(cam.target.z, -h, h);
     }
@@ -762,9 +776,19 @@ export class Game {
     }
     if (this.fps) { this.updateFpsCamera(dt); return; }
     const c = this.camera;
-    const fov = isTouch ? 46 : 40;
-    if (c.fov !== fov) { c.fov = fov; c.updateProjectionMatrix(); }
-    c.position.set(cam.target.x,cam.dist*Math.sin(cam.pitch),cam.target.z+cam.dist*Math.cos(cam.pitch));
+    if (this.survival) {
+      // Projeção paralela mantém a escala dos personagens ao longo da rua.
+      const half = cam.dist * 0.265;
+      c.top = half; c.bottom = -half;
+      c.right = half * c.aspect; c.left = -c.right;
+      c.updateProjectionMatrix();
+      const diagonal = 38 * Math.cos(cam.pitch) * Math.SQRT1_2;
+      c.position.set(cam.target.x + diagonal, 38 * Math.sin(cam.pitch), cam.target.z + diagonal);
+    } else {
+      const fov = isTouch ? 46 : 40;
+      if (c.fov !== fov) { c.fov = fov; c.updateProjectionMatrix(); }
+      c.position.set(cam.target.x, cam.dist * Math.sin(cam.pitch), cam.target.z + cam.dist * Math.cos(cam.pitch));
+    }
     c.lookAt(cam.target.x,0,cam.target.z);
     this.sun.position.set(p.x - 22, 45, p.z + 18);
     this.sun.target.position.set(p.x, 0, p.z);
@@ -778,9 +802,18 @@ export class Game {
     const ndc = new THREE.Vector2((inp.mx / innerWidth) * 2 - 1, -(inp.my / innerHeight) * 2 + 1);
     this.raycaster.setFromCamera(ndc, c);
     const hit = new THREE.Vector3();
-    if (this.touch) this.touch.applyAim();
+    if (inp.pad) {
+      const [ax, ay] = inp.pad.aim;
+      const [dx, dz] = groundDirection(ax, ay / Math.sin(cam.pitch), this.survival);
+      const range = Math.min(9, cam.dist * 0.22 * Math.min(1, c.aspect));
+      inp.aim.x = p.x + dx * range;
+      inp.aim.z = p.z + dz * range;
+      hit.set(inp.aim.x, pl.y + 1, inp.aim.z).project(c);
+      inp.mx = (hit.x + 1) * innerWidth / 2;
+      inp.my = (1 - hit.y) * innerHeight / 2;
+    } else if (this.touch) this.touch.applyAim();
     else if (this.raycaster.ray.intersectPlane(this.aimPlane, hit)) { inp.aim.x = hit.x; inp.aim.z = hit.z; }
-    if ((inp.clicked(1) || (inp.clicked(2) && (inp.key('ShiftLeft') || inp.key('ShiftRight')))) && !this.uiBlocking) {
+    if (!inp.pad && (inp.clicked(1) || (inp.clicked(2) && (inp.key('ShiftLeft') || inp.key('ShiftRight')))) && !this.uiBlocking) {
       const g = new THREE.Vector3();
       if (this.raycaster.ray.intersectPlane(this.groundPlane, g)) {
         this.player.moveTarget = { x: g.x, z: g.z };
@@ -794,11 +827,13 @@ export class Game {
   setFps(on) {
     if (on === this.fps || this.player.dead) return;
     this.fps = on;
+    this.camera = on ? this.perspective : this.overhead;
+    this.camera.aspect = innerWidth / innerHeight;
     const pl = this.player, c = this.camera;
     if (on) {
       this.fpsYaw = pl.facing; this.fpsPitch = -0.08; c.near = 0.05;
-      this.hud.toast(isTouch ? `${icon('camera')} Primeira pessoa` : `${icon('camera')} Primeira pessoa · mouse olha (clique trava o cursor) · B ou rolar para trás para sair`, 'dim');
-      this.requestLook();
+      this.hud.toast(isTouch || this.input.pad ? `${icon('camera')} Primeira pessoa` : `${icon('camera')} Primeira pessoa · mouse olha (clique trava o cursor) · B ou rolar para trás para sair`, 'dim');
+      if (!this.input.pad) this.requestLook();
     } else {
       c.near = 0.5; c.fov = 40;
       if (document.pointerLockElement) document.exitPointerLock();
@@ -831,12 +866,12 @@ export class Game {
       if (inp.key('ArrowUp')) this.fpsPitch = Math.min(1.05, this.fpsPitch + dt * 1.6);
       if (inp.key('ArrowDown')) this.fpsPitch = Math.max(-1.2, this.fpsPitch - dt * 1.6);
     }
-    if (this.touch) { // celular: a visão acompanha a mira automática / arrasto do botão de ataque
+    if (this.touch && !inp.pad) { // celular: a visão acompanha a mira automática / arrasto do botão de ataque
       this.touch.applyAim();
       this.fpsYaw = angleLerp(this.fpsYaw, Math.atan2(inp.aim.x - p.x, inp.aim.z - p.z), Math.min(1, dt * 6));
     }
     const fx = Math.sin(this.fpsYaw), fz = Math.cos(this.fpsYaw), cp = Math.cos(this.fpsPitch);
-    if (!this.touch) { inp.aim.x = p.x + fx * 14; inp.aim.z = p.z + fz * 14; }
+    if (!this.touch || inp.pad) { inp.aim.x = p.x + fx * 14; inp.aim.z = p.z + fz * 14; }
     const eyeHeight = (pl.rig.height || 1.85) * 0.91;
     c.position.set(p.x+fx*0.24, pl.y+(pl.leapY || 0)+eyeHeight, p.z+fz*0.24);
     c.lookAt(c.position.x+fx*cp,c.position.y+Math.sin(this.fpsPitch),c.position.z+fz*cp);
@@ -863,9 +898,28 @@ export class Game {
     const tired = s.fatigue >= 90, critical = s.critical;
     const hurt = s.tick(dt, this.time, this.playerInSafeZone(), this.bag.length / p.stats.bagSlots);
     const daylight = clamp(0.5 + 1.8 * Math.cos((s.hour - 12) * Math.PI / 12), 0, 1);
-    this.sun.intensity = 0.16 + 2.14 * daylight;
-    this.skyLight.intensity = 0.35 + 1.35 * daylight;
-    this.scene.fog.far = 48 + 62 * daylight;
+    this.cover = THREE.MathUtils.damp(this.cover, this.world.shelterAt(p.pos), 5, dt);
+    const light = daylight * (1 - 0.79 * this.cover);
+    this.sun.intensity = 0.055 + 1.65 * light;
+    this.sun.color.setHex(0x829fce).lerp(this.daySun, daylight);
+    this.skyLight.intensity = 0.18 + 1.05 * light;
+    this.scene.background.setHex(0x060911).lerp(this.daySky, daylight);
+    const fog = this.scene.fog;
+    fog.color.setHex(0x080d17).lerp(this.dayFog, light);
+    // A câmera isométrica fica a 38 unidades do centro.
+    fog.near = this.fps ? 5 + light * 19 : 39 + light * 6;
+    fog.far = this.fps ? 18 + light * 70 : 51 + light * 59;
+    this.playerLight.intensity = this.fps ? 0.55 : 3.4;
+    this.playerLight.distance = 6;
+    const angle = this.fps ? this.fpsYaw : p.facing;
+    const reach = this.world.hasLOS(p.pos.x, p.pos.z, p.pos.x + Math.sin(angle) * 4, p.pos.z + Math.cos(angle) * 4) ? 10 : 4;
+    this.beam.distance = THREE.MathUtils.damp(this.beam.distance, reach, 10, dt);
+    this.beam.intensity = 19 * (1 - light) ** 2;
+    this.beam.position.copy(p.pos).y += 1.55;
+    this.beam.target.position.copy(p.pos);
+    this.beam.target.position.x += Math.sin(angle) * 5;
+    this.beam.target.position.z += Math.cos(angle) * 5;
+    this.beam.target.position.y += this.fps ? 1.55 + 5 * Math.tan(this.fpsPitch) : 0.25;
     if (!tired && s.fatigue >= 90) this.hud.toast('Exausto • pare para recuperar a esquiva', 'warn');
     if (!critical && s.critical) this.hud.toast(s.hunger >= 100 ? 'Fome crítica • coma [3]' : 'Sede crítica • beba [4]', 'warn');
     if (hurt) p.takeDamage(p.stats.maxHp * 0.035);
@@ -879,7 +933,7 @@ export class Game {
     }
     if ((inp.pressed('Tab') || inp.pressed('KeyI')) && !this.ended && !this.paused) this.hud.toggleInventory();
     if (inp.pressed('KeyB') && !this.uiBlocking) this.setFps(!this.fps);
-    if (this.fps && inp.clicked(0) && !this.uiBlocking && !document.pointerLockElement) this.requestLook();
+    if (this.fps && !inp.pad && inp.clicked(0) && !this.uiBlocking && !document.pointerLockElement) this.requestLook();
     if (inp.pressed('KeyM')) this.hud.toast(toggleMute() ? `${icon('mudo')} Som desligado` : `${icon('som')} Som ligado`, 'dim');
     if (inp.clicked(0) || inp.justPressed.size) initAudio();
 
@@ -933,7 +987,7 @@ export class Game {
     this.camera.aspect = w / h;
     if (this.touch && this.cam) {
       const portrait = h > w;
-      this.cam.pitch = portrait ? 1.12 : 1.02;
+      this.cam.pitch = this.survival ? 0.59 : portrait ? 1.12 : 1.02;
       this.cam.dist = (portrait ? 32 : 25) * (this.mobileZoom || 1);
       if (!this.fps) this.camera.setViewOffset(w, h, 0, h * (portrait ? 0.10 : 0.04), w, h);
       else this.camera.clearViewOffset();

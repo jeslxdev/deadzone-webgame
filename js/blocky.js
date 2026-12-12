@@ -405,6 +405,78 @@ function paintVest(P, ap) {
   const [tx, ty] = faceRect(MC.jacket.o, MC.jacket.s, 'top'); P.fill(tx + 1, ty, 1.5, 4, shade(V, 0.8)); P.fill(tx + 5.5, ty, 1.5, 4, shade(V, 0.8));
 }
 
+// As peças seguem as juntas existentes e compartilham o atlas e a malha de cada membro.
+function expeditionGear(P, ap, extras, zombie = false) {
+  const D = blockyDims(ap);
+  const patch = (index, color) => {
+    const x = 32 + (index % 2) * 4, y = Math.floor(index / 2) * 2;
+    P.fill(x, y, 4, 2, color, { noise: 0.09 });
+    P.hline(x, x + 4, y, shade(color, 1.2), 0.25);
+    P.hline(x, x + 4, y + 1.75, shade(color, 0.61), 0.25);
+    return [x, y, 4, 2];
+  };
+  const canvas = patch(0, hexRGB(ap.pack ?? 0x45513c));
+  const leather = patch(1, hexRGB(ap.shoes ?? 0x46372e));
+  const rubber = patch(2, [36, 33, 31]);
+  const buckle = patch(3, [164, 151, 115]);
+  const cloth = patch(4, shade(hexRGB(ap.pants ?? 0x514638), 0.83));
+  const strap = patch(5, [62, 56, 44]);
+  const trim = patch(6, [199, 132, 50]);
+  const add = (part, rect, w, h, d, x, y, z) => extras.push({part, rect, w, h, d, x, y, z});
+  for (const side of [-1, 1]) {
+    const leg = side < 0 ? 'legR' : 'legL';
+    add(leg + 'D', leather, D.legW, 0.102, D.legD + 0.09, 0, -0.383, 0.035);
+    add(leg + 'D', rubber, D.legW, 0.038, D.legD + 0.1, 0, -0.442, 0.035);
+    if (zombie && ap._type !== 'blindado') continue;
+    add(leg + 'D', rubber, D.legW * 0.78, 0.152, 0.05, 0, -0.085, D.legD / 2 + 0.023);
+    add(leg + 'D', cloth, D.legW * 0.62, 0.11, 0.024, 0, -0.086, D.legD / 2 + 0.055);
+    add(leg + 'U', cloth, 0.058, 0.16, 0.145, side * (D.legW / 2 + 0.028), -0.213, 0);
+    add(leg + 'U', strap, 0.067, 0.04, 0.151, side * (D.legW / 2 + 0.03), -0.155, 0);
+  }
+  if (zombie) {
+    if (ap._type === 'blindado') {
+      add('head', canvas, 0.48, 0.132, 0.47, 0, 0.35, 0);
+      add('head', rubber, 0.49, 0.035, 0.55, 0, 0.29, 0.025);
+      add('torso', canvas, D.bodyW * 0.93, 0.32, 0.085, 0, 0.36, D.bodyD / 2 + 0.035);
+    }
+    return;
+  }
+  const skin = patch(7, shade(hexRGB(ap.skin), 0.92));
+  if (ap.hairStyle === 'curto' && !['capacete', 'chapeu'].includes(ap.accessory)) {
+    const hair = [56, 0, 8, 8];
+    P.fill(...hair, hexRGB(ap.hair), { noise: 0.14 });
+    add('head', hair, 0.417, 0.057, 0.414, 0, 0.394, 0);
+    add('head', hair, 0.29, 0.038, 0.27, -0.024, 0.428, 0.021);
+    add('head', hair, 0.133, 0.061, 0.055, 0.103, 0.365, 0.187);
+    add('head', hair, 0.067, 0.084, 0.044, 0.048, 0.345, 0.191);
+  }
+  const back = -D.bodyD / 2, front = -back;
+  add('torso', strap, D.bodyW + 0.048, 0.075, D.bodyD + 0.057, 0, 0.055, 0);
+  add('torso', buckle, 0.088, 0.058, 0.022, 0, 0.055, front + 0.035);
+  add('torso', XR.pack, 0.33, 0.41, 0.16, 0, 0.335, back - 0.089);
+  add('torso', canvas, 0.27, 0.163, 0.069, 0, 0.25, back - 0.193);
+  add('torso', strap, 0.28, 0.04, 0.078, 0, 0.31, back - 0.199);
+  add('torso', cloth, 0.43, 0.105, 0.116, 0, 0.565, back - 0.117);
+  add('torso', trim, 0.09, 0.022, 0.014, 0, 0.405, back - 0.17);
+  for (const side of [-1, 1]) {
+    const x = side * D.bodyW * 0.33;
+    const arm = side < 0 ? 'armR' : 'armL';
+    if (!['longo', 'chanel', 'afro'].includes(ap.hairStyle))
+      add('head', skin, 0.035, 0.079, 0.059, side * 0.203, 0.136, -0.012);
+    add(arm + 'D', strap, D.armW + 0.042, 0.045, D.armD + 0.042, 0, -0.236, 0);
+    add(arm + 'U', canvas, 0.036, 0.12, D.armD * 0.89, side * (D.armW / 2 + 0.022), -0.066, 0);
+    add(arm + 'U', trim, 0.012, 0.029, D.armD * 0.72, side * (D.armW / 2 + 0.043), -0.05, 0);
+    if (side > 0) add(arm + 'D', buckle, 0.057, 0.046, 0.016, 0, -0.235, D.armD / 2 + 0.026);
+    add('torso', strap, 0.052, 0.48, 0.038, x, 0.388, front + 0.02);
+    add('torso', strap, 0.052, 0.035, D.bodyD + 0.1, x, D.bodyH, -0.012);
+    add('torso', buckle, 0.063, 0.041, 0.02, x, 0.426, front + 0.043);
+    add('torso', canvas, 0.109, 0.124, 0.078, x, 0.195, front + 0.047);
+    add('torso', strap, 0.116, 0.042, 0.083, x, 0.242, front + 0.052);
+    add('torso', strap, 0.044, 0.12, 0.13, side * 0.123, 0.565, back - 0.117);
+    add('torso', canvas, 0.06, 0.185, 0.112, side * 0.188, 0.285, back - 0.1);
+  }
+}
+
 function paintPack(P, ap) {
   const C = hexRGB(ap.pack ?? 0x3e6b3a), [x, y, w, h] = XR.pack;
   P.fill(x, y, w, h, C, { noise: 0.08 });
@@ -432,7 +504,7 @@ function paintAccessory(P, ap) {
 // ---------- skin de jogador ----------
 const skinCache = new Map();
 export function paintPlayerSkin(ap) {
-  const key = 'p:' + JSON.stringify([ap.body, ap.skin, ap.hair, ap.hairStyle, ap.beard, ap.eyes, ap.top, ap.pants, ap.shoes, ap.pack, ap.accessory, ap.sleeves]);
+  const key = 'p:' + JSON.stringify([ap.build, ap.body, ap.skin, ap.hair, ap.hairStyle, ap.beard, ap.eyes, ap.top, ap.pants, ap.shoes, ap.pack, ap.accessory, ap.sleeves]);
   if (skinCache.has(key)) return skinCache.get(key);
   const P = new Painter(((ap.skin ^ ap.top ^ ap.pants) & 0xffff) + 11);
   paintSkinBase(P, ap.skin);
@@ -445,7 +517,7 @@ export function paintPlayerSkin(ap) {
   paintVest(P, ap);
   paintPack(P, ap);
   extras.push(...paintAccessory(P, ap));
-  extras.push({ part: 'torso', w: 0.34, h: 0.4, d: 0.14, x: 0, y: 0.36, z: -0.19, rect: XR.pack }); // mochila
+  expeditionGear(P, ap, extras);
   const res = { canvas: P.finish(), extras };
   skinCache.set(key, res);
   return res;
@@ -535,6 +607,7 @@ export function paintZombieSkin(type, ap, variant) {
     P.speck(fx, fy, 8, 10, [220, 196, 80], 6, 0.5);
   }
   if (type === 'brutamontes' || type === 'blindado') { const [x, y] = XR.hair; P.fill(x, y, 8, 8, [216, 208, 184], { noise: 0.08 }); P.speck(x, y, 8, 8, [150, 140, 120], 8); } // osso
+  expeditionGear(P, { ...ap, _type: type }, extras, true);
   const res = { canvas: P.finish(), extras };
   skinCache.set(key, res);
   return res;

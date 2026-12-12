@@ -87,6 +87,54 @@ const wheelGeo = new THREE.BoxGeometry(0.3, 0.72, 0.72);
 const carBodyGeo = new THREE.BoxGeometry(2.0, 0.62, 4.2);
 const carCabinGeo = new THREE.BoxGeometry(1.8, 0.52, 2.2);
 const lightGeo = new THREE.BoxGeometry(0.34, 0.16, 0.06);
+// Uma geometria compartilhada por tipo para todos os relevos do recipiente.
+const fittings = new Map();
+function containerTrim(type) {
+  if (fittings.has(type)) return fittings.get(type);
+  const parts = [];
+  const iron = 0x383c3c, steel = 0xa2a59b, brass = 0xe7a944, timber = 0x89603a;
+  function bar(x, y, z, w, h, d, color, tilt = 0) {
+    const part = new THREE.BoxGeometry(w, h, d).rotateY(tilt).translate(x, y, z);
+    const c = new THREE.Color(color);
+    const rgb = new Float32Array(part.attributes.position.count * 3);
+    for (let i = 0; i < rgb.length; i += 3) c.toArray(rgb, i);
+    part.setAttribute('color', new THREE.BufferAttribute(rgb, 3));
+    parts.push(part);
+  }
+  for (const side of [-1, 1]) {
+    if (type === 'caixa') {
+      bar(side * 0.435, 0.51, 0, 0.11, 1.055, 1.055, timber);
+      for (const end of [-1,1]) bar(side * 0.436, 1.045, end * 0.428, 0.052, 0.024, 0.056, iron);
+    } else if (type === 'armario') {
+      bar(side * 0.068, 1.06, 0.328, 0.044, 0.29, 0.067, steel);
+      for (let i = 0; i < 4; i++) bar(side * 0.25, 1.79 - i * 0.062, 0.31, 0.31, 0.032, 0.035, iron);
+    } else if (type === 'lixeira') {
+      bar(side * 0.79, 0.99, 0, 0.096, 0.085, 1.24, iron);
+      bar(side * 0.43, 1.234, 0.32, 0.35, 0.045, 0.07, steel);
+      for (let i = 0; i < 3; i++) bar(side * (0.19 + i * 0.27), 1.223, -0.118, 0.07, 0.06, 0.68, 0x34483b);
+    } else if (type === 'carro') {
+      bar(side * 0.91, 1.26, -0.25, 0.067, 0.56, 0.135, iron);
+      bar(side * 1.036, 1.12, 0.675, 0.247, 0.145, 0.135, iron);
+      bar(side * 1.061, 1.12, 0.601, 0.165, 0.09, 0.02, steel);
+      bar(side * 0.69, 0.78, -2.11, 0.44, 0.18, 0.06, 0xb32c20);
+      for (const end of [-1,1]) bar(side * 1.073, 0.36, end * 1.3, 0.04, 0.35, 0.36, steel);
+    } else if (type === 'cofre') {
+      bar(-0.47, 0.6 + side * 0.34, 0.522, 0.1, 0.2, 0.105, iron);
+      bar(0, 1.205, side * 0.43, 0.97, 0.055, 0.07, steel);
+    } else {
+      const treasure = type === 'tesouro', height = treasure ? 1 : 0.8;
+      bar(side * 0.53, height / 2, 0, 0.096, height + 0.055, treasure ? 1.2 : 1.05, treasure ? brass : iron);
+      bar(side * 0.53, height - 0.15, treasure ? 0.61 : 0.54, 0.134, 0.19, 0.055, steel);
+    }
+  }
+  if (type === 'caixa') bar(0, 1.018, 0, 0.109, 0.044, 1.067, timber, Math.PI / 4);
+  if (type === 'cofre') bar(0.32, 0.66, 0.565, 0.07, 0.33, 0.13, brass);
+  const geometry = mergeGeometries(parts, false);
+  parts.forEach(part => part.dispose());
+  fittings.set(type, geometry);
+  return geometry;
+}
+
 function containerMesh(type, r) {
   const M = cmats();
   const g = new THREE.Group();
@@ -133,6 +181,10 @@ function containerMesh(type, r) {
       g.add(m3(box(1.66, 0.24, 1.16), M.purple, 0, 0.88, 0)); // tampa
       break;
   }
+  M.trim ||= new THREE.MeshStandardMaterial({ vertexColors:true, roughness:0.77 });
+  const trim = m3(containerTrim(type), M.trim, 0, 0, 0);
+  trim.userData.sharedTrim = true;
+  g.add(trim);
   return { g, w, d, h };
 }
 
@@ -1307,6 +1359,14 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
   function updateOcclusion(camera, playerPos, dt = 0.016, firstPerson = false) {
     for (const sample of rays) {
       const { ray, height } = sample;
+      if (camera.isOrthographicCamera) {
+        camera.getWorldDirection(ray.direction);
+        ray.origin.copy(playerPos);
+        ray.origin.y += height;
+        ray.origin.addScaledVector(ray.direction, -38);
+        sample.length = 38;
+        continue;
+      }
       ray.origin.copy(camera.position);
       ray.direction.copy(playerPos).sub(ray.origin);
       ray.direction.y += height;
@@ -1314,7 +1374,7 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
       ray.direction.normalize();
     }
     for (const b of fadeBuildings) {
-      const blocked = !firstPerson && (b.bounds.containsPoint(camera.position) ||
+      const blocked = !firstPerson && (b.bounds.containsPoint(rays[1].ray.origin) ||
         rays.some(({ ray, length }) => ray.intersectBox(b.bounds, hit) && hit.distanceTo(ray.origin) < length));
       b.targetOpacity = blocked ? 0.06 : 1;
       const m = b.mesh.material;
@@ -1349,7 +1409,7 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
     scene.remove(group);
     group.traverse((o) => {
       if (o.isMesh) {
-        if (o.geometry && !geoShared(o.geometry)) o.geometry.dispose();
+        if (o.geometry && !o.userData.sharedTrim && !geoShared(o.geometry)) o.geometry.dispose();
       }
     });
     for (const f of fires) f.flame.dispose(); // chamas/fogueira (materiais próprios)
@@ -1368,6 +1428,17 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
     types, N, P, ROAD, blockOrigin, GW, CELL, blocked,
     computeField, flowDir, hasLOS, isBlocked, randomWalkable, walkableNear, collide, supportHeight, pointBlocked,
     newField: () => new Uint16Array(GW * GW), cellOf,
+    // Cobertura gradual junto às fachadas e sob estruturas abertas.
+    shelterAt(pos) {
+      let nearest = 3;
+      for (const { bounds: { min, max } } of fadeBuildings) {
+        if (max.y < pos.y + 2.5) continue;
+        const dx = Math.max(min.x - pos.x, pos.x - max.x, 0);
+        const dz = Math.max(min.z - pos.z, pos.z - max.z, 0);
+        if (dx < nearest && dz < nearest) nearest = Math.min(nearest, Math.hypot(dx, dz));
+      }
+      return 1 - THREE.MathUtils.smoothstep(nearest, 0, 3);
+    },
     markLooted, addTreasure, update, updateOcclusion, dispose,
   };
 }

@@ -78,3 +78,8 @@ export class Survival {
     return false;
   }
 }
+
+// Base da câmera diagonal: direita da tela aponta para +X e -Z.
+export function groundDirection(x, z, diagonal) {
+  return diagonal ? [(x + z) * Math.SQRT1_2, (z - x) * Math.SQRT1_2] : [x, z];
+}

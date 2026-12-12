@@ -23,6 +23,30 @@ Em **Mapas**, escolha Arcade ou Simulador antes de explorar. Em grupo, o anfitri
 
 Em visão superior, prédios entre a câmera e o personagem ficam com 6% de opacidade. A visão em primeira pessoa mantém as estruturas opacas.
 
+## Controle Xbox
+
+Conecte via USB ou Bluetooth e pressione um botão com o jogo em foco. Use localhost ou HTTPS e um navegador com Gamepad API e mapeamento padrão. Para preencher nome ou identificação, use o teclado.
+
+| Comando | Ação |
+|---|---|
+| Analógico esquerdo / direito | Mover / mirar ou olhar em primeira pessoa |
+| RT / LT | Ataque normal / pesado |
+| A / B | Pular / esquivar |
+| X (segurar) | Saquear ou extrair |
+| Y / RB | Trocar equipamento / recarregar |
+| LB + A, B, X ou Y | Habilidades 1 a 4 |
+| Direcional ↑ / ↓ | Bandagem / kit médico |
+| Direcional ← / → | Comer / beber no Simulador |
+| RS | Alternar câmera |
+| LS | Furtividade no Simulador ou ajuda no Arcade |
+| LB + LS | Mostrar ou esconder ajuda |
+| View / Menu | Mochila / pausa |
+| Menus | Direcional para navegar, A para confirmar, B para voltar |
+
+No Simulador, a visibilidade cai ao anoitecer e junto às fachadas. Uma lanterna automática acompanha a mira.
+
+O Simulador usa câmera diagonal com projeção paralela. Pressione **Z** ou clique no analógico esquerdo para andar furtivamente. Isso reduz a velocidade e o alcance de percepção dos zumbis comuns que ainda não entraram em perseguição. O Arcade conserva a câmera original.
+
 ## Ciclo de jogo
 
 1. **Criar o personagem.** O visual é editável: pele, cabelo, barba, olhos, roupas, acessórios, porte físico e altura. A classe é **Atirador** ou **Samurai**.
@@ -100,7 +124,7 @@ Os zumbis e bosses também podem usar modelos `.glb` rigados e animados do Meshy
 
 1. **Multiplayer / mundos de outros jogadores.** Servidor Node.js com WebSocket (por exemplo, Colyseus) e contas. O servidor passa a ser a autoridade sobre o personagem. Hoje o save fica no navegador e pode ser editado.
 2. Modelos 3D reais (glTF) e animações no lugar dos blocos low-poly.
-3. Áreas internas de prédios, ciclo dia/noite, clima.
+3. Áreas internas de prédios e clima.
 4. Mais itens: armaduras, mods de arma, munição limitada, crafting no acampamento.
 5. Árvore de talentos por classe e mais habilidades.
 
