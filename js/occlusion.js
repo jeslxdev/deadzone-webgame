@@ -26,13 +26,13 @@ float occBayer(vec2 p) {
 }
 `;
 const FRAG_CODE = `
-  if (uOccOn > 0.5 && vOccDepth < uOccDepth - 1.2 && vOccY > 0.3) {
+  if (uOccOn > 0.5 && vOccDepth < uOccDepth - 0.18 && vOccY > 0.3) {
     vec2 occD = vOccClip.xy / vOccClip.w - uOccCenter;
     occD.x *= uOccAspect;
     float occR = length(occD);
     if (occR < uOccRadius) {
       // totalmente aberto no centro, pontilhado suave na borda
-      float occK = smoothstep(uOccRadius, uOccRadius * 0.5, occR);
+      float occK = 1.0 - smoothstep(uOccRadius * 0.53, uOccRadius, occR);
       if (occBayer(gl_FragCoord.xy) < occK) discard;
     }
   }
@@ -44,7 +44,7 @@ export function addOcclusion(material) {
   patched.add(material);
   const prev = material.onBeforeCompile;
   material.onBeforeCompile = (shader, renderer) => {
-    if (prev) prev(shader, renderer);
+    if (prev) prev.call(material, shader, renderer);
     Object.assign(shader.uniforms, occlusionUniforms);
     shader.vertexShader = VERT_DECL + shader.vertexShader.replace(
       '#include <project_vertex>',
@@ -63,14 +63,15 @@ export function updateOcclusionWindow(camera, playerPos, enabled = true) {
   const U = occlusionUniforms;
   U.uOccOn.value = enabled ? 1 : 0;
   if (!enabled) return;
-  _v.set(playerPos.x, 1.0, playerPos.z).project(camera);
+  camera.updateMatrixWorld();
+  _v.set(playerPos.x, playerPos.y + 1.0, playerPos.z).project(camera);
   U.uOccCenter.value.set(_v.x, _v.y);
   const footY = _v.y;
-  _v.set(playerPos.x, 2.1, playerPos.z).project(camera);
+  _v.set(playerPos.x, playerPos.y + 2.1, playerPos.z).project(camera);
   const h = Math.abs(_v.y - footY); // altura do boneco em NDC
-  U.uOccRadius.value = Math.max(0.26, h * 3.6);
+  U.uOccRadius.value = Math.max(0.19, h * 3.1);
   U.uOccAspect.value = camera.aspect;
-  _v.set(playerPos.x, 1.0, playerPos.z).applyMatrix4(camera.matrixWorldInverse);
+  _v.set(playerPos.x, playerPos.y + 1.0, playerPos.z).applyMatrix4(camera.matrixWorldInverse);
   U.uOccDepth.value = -_v.z;
 }
 

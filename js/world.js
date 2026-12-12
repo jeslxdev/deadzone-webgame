@@ -170,13 +170,24 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
     if (opts.occluder) fadeBuildings.push({ geometry: g, x, z, w, d, h });
     if (opts.collide) addCollider(x - w / 2, z - d / 2, x + w / 2, z + d / 2, h);
   }
+  // Cada conjunto pode desaparecer sem afetar o restante da quadra.
+  function mergeParts(parts) {
+    const merged = mergeGeometries(parts, false);
+    parts.forEach(part => part.dispose());
+    return merged;
+  }
+  function plainBuilding(start) {
+    fadeBuildings.push({ geometry: mergeParts(plainGeos.splice(start)), plain: true });
+  }
   function addBuilding(cx, cz, w, d, h, color, collide = true) {
     const g = new THREE.BoxGeometry(w, h, d);
     facadeUV(g, w, h, d, randi(0, 3, r) * 0.25);
     colorize(g, color, 0.2, r);
     g.translate(cx, h / 2, cz);
     occluderGeos.push(g);
-    fadeBuildings.push({ geometry: g, x: cx, z: cz, w, d, h });
+    const building = { geometry: g, x: cx, z: cz, w, d, h };
+    fadeBuildings.push(building);
+    const firstDetail = plainGeos.length;
     // parapeito e detalhes do telhado
     addPlain(w + 0.3, 0.5, d + 0.3, cx, h + 0.25, cz, 0x3a3836);
     // Acabamentos de fachada e cobertura: marquises, sacadas e equipamentos
@@ -226,7 +237,10 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
       const px = cx + w / 2 + 0.04, pz = cz + rand(-d * 0.3, d * 0.3, r);
       addPlain(0, 0, 0, px, h * 0.45, pz, 0x454641, { geo: new THREE.CylinderGeometry(0.045, 0.045, h * 0.82, 7) });
     }
+    // Mantém a cobertura e todos os acessórios no mesmo grupo de oclusão.
+    building.parts = plainGeos.splice(firstDetail);
     if (collide) addCollider(cx - w / 2, cz - d / 2, cx + w / 2, cz + d / 2, h);
+    return building;
   }
   function addContainer(type, x, z, rot = 0) { containerSpecs.push({ type, x, z, rot }); }
   function wallRun(x1, z1, x2, z2, h, thick, color, gaps = [], jag = true) {
@@ -328,7 +342,8 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
           continue;
         }
         const h = theme === 'city' ? rand(7, 24, r) : rand(5, 10, r);
-        addBuilding(cx, cz, w, d, h, pick(col.building, r));
+        const building = addBuilding(cx, cz, w, d, h, pick(col.building, r));
+        const shop = plainGeos.length, signs = glowGeos.length;
         // fachada de loja no térreo voltada para a rua
         if (r() < 0.75) {
           const sgn = cz < z0 + B / 2 ? -1 : 1, fz = cz + sgn * (d / 2 + 0.04);
@@ -338,6 +353,7 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
           addPlain(sw, 0.08, 1.1, cx, 2.75, fz + sgn * 0.5, awc, { rotX: sgn * 0.28, jitter: 0.1 }); // toldo
           addPlain(sw * 0.6, 0.55, 0.06, cx, 3.35, fz + sgn * 0.03, pick([0xd8c8a0, 0x2a2a2a, 0xa82a2a], r), { glow: r() < 0.15, jitter: 0.05 }); // letreiro
         }
+        building.parts.push(...plainGeos.splice(shop), ...glowGeos.splice(signs));
         if (r() < 0.55) addContainer('lixeira', cx + rand(-w / 3, w / 3, r), cz + d / 2 + 0.75);
         if (r() < 0.35) addContainer('caixa', cx - w / 2 - 0.65, cz + rand(-d / 3, d / 3, r));
       }
@@ -395,9 +411,11 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
     },
     gas(x0, z0) {
       const cx = x0 + B / 2, cz = z0 + B / 2 - 3;
+      const canopy = plainGeos.length;
       addPlain(13, 0.4, 8, cx, 4.6, cz, 0xb8b0a0);
       addPlain(13.2, 0.5, 8.2, cx, 4.2, cz, 0xa02020, { jitter: 0.05 });
       for (const [dx, dz] of [[-5.5, -3], [5.5, -3], [-5.5, 3], [5.5, 3]]) addPlain(0.5, 4.2, 0.5, cx + dx, 2.1, cz + dz, 0xaaaaaa, { collide: true });
+      plainBuilding(canopy);
       for (let i = -1; i <= 1; i++) addPlain(0.8, 1.5, 0.5, cx + i * 3.5, 0.75, cz, 0x8a2020, { collide: true });
       addBuilding(cx, z0 + B - 4, 10, 5, 3.6, pick(col.building, r));
       addContainer('armario', cx - 3, z0 + B - 7.2);
@@ -410,6 +428,7 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
         const cx = lx + 6.5, cz = lz + 5.8;
         const w = rand(6.2, 7.5, r), d = rand(5.5, 6.5, r), h = 3.2;
         const burnt = r() < 0.3;
+        const house = plainGeos.length;
         const wall = burnt ? 0x2e2a26 : pick(col.building, r);
         addPlain(w, h, d, cx, h / 2, cz, wall, { collide: true });
         // janelas e porta
@@ -434,6 +453,7 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
           g.translate(cx, h + 1, cz);
           plainGeos.push(g);
         } else rubble(cx, cz + front * (d / 2 + 1), 5, 2, 0x222020);
+        plainBuilding(house);
         // cerca baixa
         const fz = front < 0 ? lz + 0.4 : lz + 12.6;
         wallRun(lx + 0.4, fz, lx + 12.6, fz, 0.9, 0.12, 0xd8d0c0, [[5, 8]], false);
@@ -473,7 +493,8 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
     },
     warehouse(x0, z0) {
       const cx = x0 + B / 2, cz = z0 + B / 2 - 2;
-      addBuilding(cx, cz, 22, 13, rand(6, 9, r), pick(col.building, r));
+      const warehouse = addBuilding(cx, cz, 22, 13, rand(6, 9, r), pick(col.building, r));
+      const doors = plainGeos.length;
       addPlain(6, 4.5, 0.1, cx, 2.25, cz + 6.56, 0x1a1a1a, { jitter: 0 });
       for(let slat=0;slat<10;slat++) addPlain(5.7,0.035,0.045,cx,0.25+slat*0.42,cz+6.64,0x555e60,{jitter:0});
       for(const side of [-1,1]) {
@@ -481,10 +502,12 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
         addPlain(4.2,0.35,0.8,cx+side*7.6,0.175,cz+6.7,0x777269,{collide:true});
         for(let post=0;post<2;post++)addPlain(0.16,0.95,0.16,cx+side*(6.4+post*2.2),0.65,cz+7.03,0xd1ac47,{collide:true});
       }
+      warehouse.parts.push(...plainGeos.splice(doors));
       for (let i = 0; i < 4; i++) addContainer(r() < 0.7 ? 'caixa' : 'militar', x0 + 3 + i * 6.5, z0 + B - 2.2);
     },
     bunker(x0, z0) {
       const cx = x0 + B / 2, cz = z0 + B / 2;
+      const bunker = plainGeos.length;
       addPlain(10, 3, 8, cx, 1.5, cz, 0x7a7a70, { collide: true });
       addPlain(8, 0.3, 0.1, cx, 2.2, cz + 4.02, 0x101010, { jitter: 0 });
       addPlain(10.6,0.4,8.6,cx,3.1,cz,0x5b6258);
@@ -494,6 +517,7 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
       }
       addPlain(0.1,4.6,0.1,cx+2.8,5.6,cz-2.5,0x505956);
       addPlain(2.2,0.08,0.08,cx+2.8,7.3,cz-2.5,0x858a7f);
+      plainBuilding(bunker);
       sandbags(x0 + 2, z0 + 3, x0 + 10, z0 + 3);
       sandbags(x0 + B - 2, z0 + 14, x0 + B - 2, z0 + B - 2);
       sandbags(x0 + 3, z0 + B - 3, x0 + 11, z0 + B - 3);
@@ -1026,13 +1050,28 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
   addMerged(plainGeos, plainMat);
   addMerged(glowGeos, glowMat, false);
   for (const b of fadeBuildings) {
-    const material = facadeMat.clone();
+    const material = (b.plain ? plainMat : facadeMat).clone();
     material.transparent = true;
     material.opacity = 1;
     const mesh = new THREE.Mesh(b.geometry, material);
     mesh.castShadow = true; mesh.receiveShadow = true;
     group.add(mesh);
     b.mesh = mesh; b.targetOpacity = 1;
+    mesh.userData.wholeBuilding = true;
+    b.geometry.computeBoundingBox();
+    b.bounds = b.geometry.boundingBox.clone();
+    if (b.parts) {
+      const trim = new THREE.Mesh(mergeParts(b.parts), plainMat.clone());
+      b.parts = null;
+      trim.geometry.computeBoundingBox();
+      b.bounds.union(trim.geometry.boundingBox);
+      trim.userData.wholeBuilding = true;
+      trim.material.transparent = true;
+      trim.castShadow = trim.receiveShadow = true;
+      mesh.add(trim);
+      b.trim = trim;
+    }
+    b.bounds.expandByScalar(0.32);
   }
   occluderGeos.length = 0;
 
@@ -1260,21 +1299,31 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
 
   let time = 0;
   // janela transparente (shader) em todo o cenário: prédios, muros, objetos, carros, árvores
-  group.traverse((o) => { if (o.isMesh && o !== ground && o !== outer) [].concat(o.material).forEach(addOcclusion); });
+  group.traverse((o) => { if (o.isMesh && !o.userData.wholeBuilding && o !== ground && o !== outer) [].concat(o.material).forEach(addOcclusion); });
 
-  function updateOcclusion(camera, playerPos, dt = 0.016) {
-    const from = camera.position, toX = playerPos.x, toY = playerPos.y + 1.35, toZ = playerPos.z;
-    const dx = toX - from.x, dy = toY - from.y, dz = toZ - from.z;
+  // Testa pés, tronco e cabeça no segmento exato entre câmera e jogador.
+  const rays = [0.12, 1.05, 2.1].map(height => ({ height, ray: new THREE.Ray(), length: 0 }));
+  const hit = new THREE.Vector3();
+  function updateOcclusion(camera, playerPos, dt = 0.016, firstPerson = false) {
+    for (const sample of rays) {
+      const { ray, height } = sample;
+      ray.origin.copy(camera.position);
+      ray.direction.copy(playerPos).sub(ray.origin);
+      ray.direction.y += height;
+      sample.length = ray.direction.length();
+      ray.direction.normalize();
+    }
     for (const b of fadeBuildings) {
-      let blocked = false;
-      for (let i = 1; i <= 12; i++) {
-        const t = i / 13, x = from.x + dx * t, y = from.y + dy * t, z = from.z + dz * t;
-        if (y < b.h + 0.35 && x > b.x - b.w / 2 && x < b.x + b.w / 2 && z > b.z - b.d / 2 && z < b.z + b.d / 2) { blocked = true; break; }
-      }
-      b.targetOpacity = blocked ? 0.28 : 1;
+      const blocked = !firstPerson && (b.bounds.containsPoint(camera.position) ||
+        rays.some(({ ray, length }) => ray.intersectBox(b.bounds, hit) && hit.distanceTo(ray.origin) < length));
+      b.targetOpacity = blocked ? 0.06 : 1;
       const m = b.mesh.material;
-      m.opacity += (b.targetOpacity - m.opacity) * Math.min(1, dt * 8);
+      m.opacity = firstPerson ? 1 : THREE.MathUtils.damp(m.opacity, b.targetOpacity, blocked ? 22 : 10, dt);
       m.depthWrite = m.opacity > 0.94;
+      if (b.trim) {
+        b.trim.material.opacity = m.opacity;
+        b.trim.material.depthWrite = m.depthWrite;
+      }
     }
   }
   function update(dt) {
@@ -1306,7 +1355,10 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
     for (const f of fires) f.flame.dispose(); // chamas/fogueira (materiais próprios)
     groundTex.dispose(); groundBump.dispose();
     facadeMat.dispose(); plainMat.dispose(); glowMat.dispose();
-    for (const b of fadeBuildings) if (b.mesh) b.mesh.material.dispose();
+    for (const b of fadeBuildings) {
+      b.mesh.material.dispose();
+      b.trim?.material.dispose();
+    }
   }
   const geoShared = (g) => g === sparkleGeo || g === wheelGeo || g === carBodyGeo || g === carCabinGeo || g === lightGeo || boxShared(g);
   const boxShared = (g) => g.type === 'BoxGeometry' && g.parameters && !g.attributes.color;
