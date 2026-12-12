@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="Feilen Solutions IT">
+  <!-- Brand tile: near-black with subtle border, matching theme background #0A0A0A -->
+  <rect x="2" y="2" width="96" height="96" rx="22" fill="#0A0A0A"/>
+  <rect x="2.75" y="2.75" width="94.5" height="94.5" rx="21.25" fill="none" stroke="#2D2D2D" stroke-width="1.5"/>
+
+  <!-- "F" monogram drawn as paths (font-independent, crisp at all sizes) -->
+  <g fill="#FFFFFF">
+    <rect x="31" y="27" width="11" height="46" rx="1.5"/>      <!-- stem -->
+    <rect x="31" y="27" width="35" height="11" rx="1.5"/>      <!-- top bar -->
+    <rect x="31" y="45" width="26" height="10" rx="1.5"/>      <!-- middle bar -->
+  </g>
+
+  <!-- Accent dot (the "." in FLN.) in muted brand gray -->
+  <circle cx="72" cy="68" r="5.5" fill="#A78BFA"/>
+</svg>
