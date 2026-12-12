@@ -1042,6 +1042,32 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
       for (let k = 0; k < 5; k++) { x += (Math.random() - 0.5) * 40; y += (Math.random() - 0.5) * 40; g.lineTo(x, y); }
       g.stroke();
     }
+    // Marcas de arrasto e pegadas que se apagam no asfalto.
+    if (mapDef.survival) {
+      const roll = mulberry32(seed ^ 481516);
+      for (let i=0;i<N;i++) for (let j=0;j<N;j++) {
+        const {x0,z0} = blockOrigin(i,j);
+        if (roll() < .25) continue;
+        g.save();
+        g.translate(X(x0+2+roll()*(B-4)),X(z0-.8));
+        g.rotate(-.65+roll()*1.3);
+        g.scale(ppu,ppu);
+        for (let k=0;k<60;k++) {
+          g.fillStyle = k%3 ? '#56171088' : '#35100b99';
+          const x = (roll()-.5)*1.3, z = (roll()-.5)*1.9;
+          g.beginPath(); g.ellipse(x,z,.05+roll()*.17,.08+roll()*.24,0,0,Math.PI*2); g.fill();
+        }
+        for (let step=0;step<14;step++) {
+          g.globalAlpha = .88-step*.055;
+          g.fillStyle = '#53130e';
+          const side = step%2 ? 1 : -1;
+          const x = .22*side + .28*Math.sin(step*.32), z = -step*.52;
+          g.fillRect(x,z,.16,.24); g.fillRect(x,z+.29,.14,.08);
+          for (let k=0;k<5;k++) g.fillRect(x+roll()*.35,z+roll()*.5,.04,.06);
+        }
+        g.restore();
+      }
+    }
     // manchas de sangue e queimado
     for (let i = 0; i < 90; i++) {
       const x = Math.random() * SZ, y = Math.random() * SZ, rr = 6 + Math.random() * 22;
@@ -1231,7 +1257,7 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
   const isBlocked = (x, z) => { const c = cellOf(x, z); return c < 0 || blocked[c] === 1; };
   const queue = new Int32Array(GW * GW);
   const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
-  function computeField(tx, tz, out) {
+  function computeField(tx, tz, out, limit = 400) {
     out.fill(65535);
     let start = cellOf(tx, tz);
     if (start < 0) return out;
@@ -1250,7 +1276,7 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
     out[start] = 0; queue[qt++] = start;
     while (qh < qt) {
       const c = queue[qh++], ci = c % GW, cj = (c / GW) | 0, nd = out[c] + 1;
-      if (nd > 400) continue;
+      if (nd > limit) continue;
       for (let k = 0; k < 8; k++) {
         const i = ci + DIRS[k][0], j = cj + DIRS[k][1];
         if (i < 0 || j < 0 || i >= GW || j >= GW) continue;

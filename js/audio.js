@@ -514,10 +514,24 @@ export const sfx = {
     osc(o, { t, type: 'sine', f: boss ? 50 : 65, f2: 28, dur: 0.28, peak: 0.9 });
     noise(o, { t: t + 0.01, dur: 0.06, peak: 0.3, type: 'bandpass', f: 1200, q: 1 });
   },
-  shuffle(dist = 5) {
+  pulse(fear) {
+    if (!ctx) return;
+    const o = out({ gain: .3* fear }), t = ctx.currentTime;
+    for (const delay of [0,.14]) {
+      osc(o,{ t:t+delay, f:delay?83:104, f2:43, dur:.18, a:.009, peak:delay ? .37 : .62 });
+      noise(o,{ t:t+delay, buf:pink, dur:.13, f:180, peak:.24 });
+    }
+  },
+  startle(pan = 0, gain = 1) {
+    if (!ctx) return;
+    const o = out({ gain:.26*gain, pan, rev:.42 });
+    noise(o,{buf:pink, type:'bandpass', f:1900, f2:410, dur:.48, peak:.7});
+    for (const f of [277,294,551]) osc(o,{ f, f2:f*.86, dur:.68, peak:.16, a:.024 });
+  },
+  shuffle(dist = 5, pan = 0) {
     if (!ctx || throttle('shuffle', 160)) return;
-    if (playSample('step_suburb', { gain: 0.22 * Math.max(0, 1 - dist / 10), rate: 0.69 })) return;
-    const o = out({ gain: 0.2 * Math.max(0.1, 1 - dist / 10) });
+    if (playSample('step_suburb', { gain: 0.22 * Math.max(0, 1 - dist / 10), rate: 0.69, pan })) return;
+    const o = out({ pan, gain: 0.2 * Math.max(0.1, 1 - dist / 10) });
     noise(o, { buf: pink, dur: 0.22, a: 0.05, peak: 0.6, type: 'bandpass', f: 750, f2: 480, q: 1.5 });
   },
   scream(pan = 0, gain = 1) { if (!ctx || throttle('scream', 700)) return; if (!playSample('zombie_attack', { gain: 0.66 * gain, pan, rate: 1.3, rev: 0.12 })) screech(pan, gain); },

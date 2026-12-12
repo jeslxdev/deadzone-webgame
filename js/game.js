@@ -1,3 +1,5 @@
+import { makeMist, updateTension } from './atmosphere.js';
+import { Disturbances } from './disturbances.js';
 import { Sight } from './sight.js';
 import { groundDirection, Survival, supplies, provisionNames, rankAt, lootXp } from './expedition.js';
 // ============================================================
@@ -122,7 +124,13 @@ export class Game {
     if (opts.coop) this.coop = new Coop(this, role, opts.coop.code, opts.coop.join);
     if (!auth.on) profile.stats.runs++; // com servidor, ele conta
 
-    if (this.survival) this.sight = new Sight();
+    if (this.survival) {
+      this.sight = new Sight();
+      this.sounds = new Disturbances();
+      this.mist = makeMist(this.scene);
+      this.fear = 0;
+      this.nextBeat = this.nextShock = this.nextWhisper = 0;
+    }
     this.hud = new HUD(this);
     if (isTouch) { this.touch = new TouchControls(this); this.resize(innerWidth, innerHeight); }
     this.hud.banner(mapDef.name, 'map', this.survival ? 'Busque provisões e sobreviva à noite' : `Destrua os ${this.world.nests.length - 1} ninhos e a Colmeia Mãe`);
@@ -163,13 +171,22 @@ export class Game {
     }
     if (!q) return;
     const n = 10 + Math.round(this.mapDef.level * 1.5);
+    const rally = { x:p.x, z:p.z, until:this.time+35 };
     let made = 0;
     for (let i = 0; i < n; i++) {
       const s = w.walkableNear(q.x, q.z, 6) || q;
       const z = this.spawnZombie(this.randomType(), 'normal', s.x, s.z, { force: true });
-      if (z) { z.wake(); z.home = { x: p.x, z: p.z }; made++; }
+      if (!z) continue;
+      if (this.survival && z.rank === 'normal') z.search = rally;
+      else z.wake();
+      z.home = { x:p.x, z:p.z };
+      made++;
     }
-    if (made) {
+    if (made && this.survival) {
+      const right = this.camera.matrixWorld.elements;
+      const pan = ((q.x-p.x)*right[0]+(q.z-p.z)*right[2])/Math.hypot(q.x-p.x,q.z-p.z);
+      sfx.zombie(15, pan);
+    } else if (made) {
       this.sharedBanner('UMA HORDA SE APROXIMA', 'warn', `${made} infectados vindo em sua direção`);
     }
   }
@@ -946,6 +963,10 @@ export class Game {
       this.world.update(dt);
       if (this.survival && !this.player.dead && !this.ended) this.updateSurvival(dt);
       this.player.update(dt, inp);
+      if (this.sounds && !this.coop?.isClient) {
+        const actors = this.coop ? this.coop.targets() : [this.player];
+        for (const actor of actors) this.sounds.listen(this, actor);
+      }
       this.flowT -= dt;
       const pc = this.world.cellOf(this.player.pos.x, this.player.pos.z);
       if (this.flowT <= 0 && pc !== this.flowCell) {
@@ -978,10 +999,8 @@ export class Game {
       const p = this.player;
       this.sight.update(p.pos, this.fps ? this.fpsYaw : p.facing, this.visibilityLight ?? 1,
         this.world.colliders, (p.quiet ? 1.25 : 1.5) + p.y);
-      for (const z of this.zombies) {
-        z.inSight = this.sight.sees(z.pos);
-        z.rig.root.visible = z.inSight;
-      }
+      this.mist.update(p.pos,this.time,this.sight.light);
+      if (!this.uiBlocking || this.coop) updateTension(this,dt);
     }
     this.presenceTimer -= dt;
     if (this.presenceTimer <= 0) { this.presenceTimer = 20; this.setGamePresence(true); }
@@ -1018,6 +1037,7 @@ export class Game {
     if (this.touch) this.touch.dispose();
     for (const z of this.zombies) z.remove();
     this.effects.clear();
+    this.mist?.dispose();
     this.world.dispose();
     this.input.dispose();
     this.hud.dispose();

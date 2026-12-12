@@ -599,6 +599,15 @@ export class HUD {
     const g = this.g;
     ctx.clearRect(0, 0, innerWidth, innerHeight);
     if (g.sight && !g.fps) this.drawShade(ctx);
+    if (g.fear > .02) {
+      const x = innerWidth/2, y = innerHeight/2;
+      const pulse = Math.exp(-8*(g.time-(g.lastBeat ?? -10)));
+      const edge = ctx.createRadialGradient(x,y,0,x,y,Math.hypot(x,y));
+      edge.addColorStop(.36,'rgba(18,4,6,0)');
+      edge.addColorStop(1,'rgba(28,5,8,' + g.fear*(.52+.21*pulse) + ')');
+      ctx.fillStyle = edge;
+      ctx.fillRect(0,0,innerWidth,innerHeight);
+    }
     ctx.textAlign = 'center';
     for (const z of g.zombies) {
       if (z.dead || z.inSight === false) continue;

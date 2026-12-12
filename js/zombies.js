@@ -1,3 +1,4 @@
+import { perceive, investigate } from './disturbances.js';
 // ============================================================
 //  ZUMBIS — tipos, ranks (normal/elite/mini-boss/boss), IA
 // ============================================================
@@ -238,9 +239,11 @@ export class Zombie {
     let mx = 0, mz = 0, wantFace = null;
 
     // Percepção
+    const tracks = g.survival && this.rank === 'normal' && this.state !== 'dormant';
+    const sees = !tracks || perceive(this,g,p,dist,dt);
     if (this.state === 'dormant') {
       if (!p.dead && dist < this.R.aggro) this.wake();
-    } else if (!this.aggro && !p.dead) {
+    } else if (!tracks && !this.aggro && !p.dead) {
       const alert = g.survival && p.quiet ? 0.55 : 1;
       if (dist < this.R.aggro * alert && (dist < 5 * alert || w.hasLOS(this.pos.x, this.pos.z, p.pos.x, p.pos.z))) this.wake();
     }
@@ -265,7 +268,9 @@ export class Zombie {
     }
 
     if (!stunned && !this.cast && this.state !== 'dormant') {
-      if (this.aggro) {
+      if (this.aggro && !sees) {
+        speed = 0;
+      } else if (this.aggro) {
         this.state = 'chase';
         wantFace = toPlayer;
         if (this.T.ranged) {
@@ -306,6 +311,9 @@ export class Zombie {
           }
         }
         if (Math.random() < dt * 0.12 && dist < 26) this.playVoice('zombie', dist);
+      } else if (tracks && this.search) {
+        [mx,mz] = investigate(this,g);
+        speed *= .72;
       } else {
         // vagando perto de casa
         this.wanderT -= dt;
@@ -521,7 +529,7 @@ export class Zombie {
     if (step) {
       const p = this.game.player.pos, d = Math.hypot(p.x - this.pos.x, p.z - this.pos.z);
       if (big && d < 30) { sfx.heavyStep(d, this.rank === 'boss'); if (this.rank === 'boss' && d < 14) this.game.shake(0.12); }
-      else if (d < 9) sfx.shuffle(d);
+      else if (d < 9) this.playVoice('shuffle', d);
     }
     if (this.T.build === 'gordo') rig.torso.rotation.x += 0.08;
     if (this.stunT > 0) { // atordoado: cambaleia de cabeça baixa
@@ -543,6 +551,18 @@ export class Zombie {
     rig.armL.rotation.set(armX + Math.sin(this.gait.ph) * 0.12, -0.08, 0.12);
     rig.armR.rotation.set(armX - Math.sin(this.gait.ph) * 0.12 + 0.15, 0.08, -0.12); // braço direito mais caído
     rig.elbowL.rotation.x = elb; rig.elbowR.rotation.x = elb - 0.2;
+    if (this.game.survival && this.rank === 'normal') {
+      const scanning = (this.search || this.searching) && !this.aggro;
+      const jerk = Math.max(0,Math.sin(t*2.38 + this.nid)) ** 12;
+      rig.head.rotation.y = scanning ? Math.sin(t*2.9)*.68 : 0;
+      if (!this.windup && !this.fuse) {
+        rig.head.rotation.z += (this.nid%2 ? 1 : -1)*jerk*.31;
+        if (!this.aggro) {
+          rig.armR.rotation.x += .88 + Math.sin(t*1.7)*.15;
+          rig.armL.rotation.x += scanning ? .33 : .91;
+        }
+      }
+    }
     if (this.extras.sac) this.extras.sac.scale.lerp(new THREE.Vector3(1, 1, 1), dt * 3);
     if (this.extras.belly && this.fuse <= 0) this.extras.belly.scale.setScalar(1 + Math.sin(this.gait.breath * 3) * 0.05); // pivô (tamanho real na malha interna)
   }

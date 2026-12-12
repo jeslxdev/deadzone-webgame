@@ -223,7 +223,7 @@ export class Coop {
     const g = this.g;
     const z = [];
     for (const zb of g.zombies) {
-      const fl = (zb.windup > 0 ? 1 : 0) | (zb.charge ? 2 : 0) | (zb.cast && !zb.charge ? 4 : 0) | (zb.dead ? 8 : 0) | (zb.stunT > 0 ? 16 : 0) | (zb.aggro ? 32 : 0) | (zb.fuse > 0 ? 64 : 0) | (zb.state === 'dormant' ? 128 : 0);
+      const fl = (zb.windup > 0 ? 1 : 0) | (zb.charge ? 2 : 0) | (zb.cast && !zb.charge ? 4 : 0) | (zb.dead ? 8 : 0) | (zb.stunT > 0 ? 16 : 0) | (zb.aggro ? 32 : 0) | (zb.fuse > 0 ? 64 : 0) | (zb.state === 'dormant' ? 128 : 0) | (zb.search ? 256 : 0);
       z.push([zb.nid, TYPES.indexOf(zb.type), RANK_K.indexOf(zb.rank), zb.variant, r1(zb.pos.x), r1(zb.pos.z), Math.round(zb.facing * 100) / 100, Math.round((zb.hp / zb.maxHp) * 1000), fl]);
     }
     return {
@@ -348,6 +348,7 @@ export class Coop {
       zb.cast = fl & 4 ? (zb.cast || { kind: 'slam' }) : null;
       zb.stunT = fl & 16 ? 0.3 : 0;
       zb.aggro = !!(fl & 32);
+      zb.searching = !!(fl & 256);
       zb.fuse = fl & 64 ? 0.3 : 0;
       zb.state = fl & 128 ? 'dormant' : 'chase';
       if (fl & 8 && !zb.dead) zb.remoteDie();
