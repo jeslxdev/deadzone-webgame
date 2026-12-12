@@ -8,7 +8,7 @@ import { deriveStats, weaponStats, takeConsumable } from './rpg.js';
 import { buildHumanoid } from './character.js';
 import { angleLerp, angleDiff, clamp, rand } from './util.js';
 import { sfx } from './audio.js';
-import { humanGait, newGait } from './anim.js';
+import { humanGait, newGait, poseEquipment } from './anim.js';
 import { addXraySilhouette, markCharacterOrder } from './occlusion.js';
 import { SKILLS, SKILL_KEYS } from './data.js';
 import { castSkill, skillCooldown, areaHit } from './skills.js';
@@ -331,6 +331,13 @@ export class Player {
     this.facing = angleLerp(this.facing, face, Math.min(1, dt * 18));
 
     this.animate(dt, moving ? speed : 0);
+    if (this.swapT > 0 || this.reloadT > 0) {
+      rig.handR.rotation.set(0,0,0);
+      rig.handL.rotation.set(0,0,0);
+    } else {
+      const motion = this.heavy || this.plunge || this.leap ? 1 : Math.sin(this.attackAnim * Math.PI);
+      poseEquipment(rig, motion, false, this.recoil);
+    }
     if (this.quiet) {
       rig.body.position.y -= 0.072;
       rig.torso.rotation.x += 0.18;

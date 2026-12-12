@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 // ============================================================
 //  ANIMAÇÃO — ciclos de locomoção para o rig articulado
 //  (quadril, joelho, ombro, cotovelo). Retorna eventos de passo
@@ -104,11 +105,48 @@ export function idlePose(rig, t, gun) {
   rig.legL.rotation.z = 0.03; rig.legR.rotation.z = -0.03;
   rig.kneeL.rotation.x = 0.04 + Math.max(0, Math.sin(t * 0.35)) * 0.06;
   rig.kneeR.rotation.x = 0.04 + Math.max(0, -Math.sin(t * 0.35)) * 0.06;
-  if (gun) {
+  if (rig.held?.type === "gun" || gun) {
     rig.armR.rotation.set(-0.35, 0, -0.05); rig.elbowR.rotation.x = -0.9;
     rig.armL.rotation.set(-0.25, -0.35, 0.1); rig.elbowL.rotation.x = -1.0;
   } else {
     rig.armR.rotation.set(-0.15 + Math.sin(t * 1.5) * 0.03, 0.1, -0.06); rig.elbowR.rotation.x = -0.55;
     rig.armL.rotation.set(rig.weaponL ? -0.15 : 0.04, rig.weaponL ? -0.1 : 0, 0.08); rig.elbowL.rotation.x = rig.weaponL ? -0.55 : -0.15;
   }
+  poseEquipment(rig, 0, true);
+}
+
+// Resolve a corrente ombro → cotovelo → pulso no espaço local do tronco.
+const wrist = new THREE.Quaternion(), orientation = new THREE.Euler();
+function reach(arm, elbow, hand, x, y, z, pitch, yaw) {
+  const dx = x - arm.position.x;
+  const a = -elbow.position.y, b = -hand.position.y;
+  const distance = Math.min(a + b, Math.hypot(dx, y, z));
+  const bend = Math.acos(Math.max(-1, Math.min(1, (distance*distance-a*a-b*b)/(2*a*b))));
+  const lift = Math.atan2(b*Math.sin(bend), a+b*Math.cos(bend));
+  arm.rotation.set(Math.atan2(-Math.hypot(dx,z), -y) + lift, Math.atan2(dx,z), 0);
+  elbow.rotation.set(-bend, 0, 0);
+  wrist.multiplyQuaternions(arm.quaternion, elbow.quaternion).invert();
+  hand.quaternion.setFromEuler(orientation.set(pitch, yaw, 0, 'YXZ')).premultiply(wrist);
+}
+
+export function poseEquipment(rig, motion = 0, idle = false, recoil = 0) {
+  const item = rig.held;
+  if (!item) return;
+  if (item.type === 'gun') {
+    const compact = item.len < .4;
+    const y = (idle ? -.26 : -.15) + recoil*.036;
+    const z = (compact ? .39 : .276) - recoil*.055;
+    const pitch = -Math.PI/2 + (idle ? .26 : -.08*recoil);
+    const yaw = idle ? .32 : .1;
+    const length = compact ? .07 : Math.min(.235, item.len*.43);
+    reach(rig.armR, rig.elbowR, rig.handR, -.093, y, z, pitch, yaw);
+    reach(rig.armL, rig.elbowL, rig.handL, -.037 + length*Math.sin(yaw),
+      y - length*Math.cos(pitch) + (compact ? -.024 : .067),
+      z - length*Math.sin(pitch)*Math.cos(yaw), pitch, yaw);
+    return;
+  }
+  // A lâmina acompanha o arco do braço e retorna à guarda entre os golpes.
+  const tilt = idle ? -1.17 : (item.pole ? -.67 : -.94) + motion*.85;
+  rig.weapon.rotation.x = tilt;
+  if (rig.weaponL) rig.weaponL.rotation.x = tilt;
 }

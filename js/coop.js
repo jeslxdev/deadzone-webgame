@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import { ZOMBIE_TYPES, RANKS, WEAPONS, RARITIES } from './data.js';
 import { buildHumanoid } from './character.js';
-import { humanGait, newGait } from './anim.js';
+import { humanGait, newGait, poseEquipment } from './anim.js';
 import { addXraySilhouette, markCharacterOrder } from './occlusion.js';
 import { Zombie } from './zombies.js';
 import { rollLoot, randomWeapon, addToBag, itemInfo, saveProfile } from './rpg.js';
@@ -120,6 +120,7 @@ class RemotePlayer {
         rig.armL.rotation.set(Math.sin(this.gait.ph) * 0.4 * this.gait.blend, 0, 0.08); rig.elbowL.rotation.x = -0.3;
       }
     }
+    if (!this.dead) poseEquipment(rig, Math.sin(this.attackAnim * Math.PI), false, this.recoil);
     rig.root.position.set(this.pos.x, s && s.ly ? s.ly : 0, this.pos.z);
     rig.root.rotation.y = s && s.spin ? this.g.time * 22 : this.facing;
   }

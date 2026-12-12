@@ -871,6 +871,7 @@ function buildBlockyHumanoid(ap, opts = {}) {
     add(grp, gu);
     const elbow = new THREE.Group(); elbow.position.y = -0.3; add(elbow, gd); grp.add(elbow);
     const hand = new THREE.Group(); hand.position.y = -0.33; elbow.add(hand);
+    if (!zombie && !ap.skinPng) hand.add(glove(side, D.armW));
     torso.add(grp);
     return { g: grp, elbow, hand };
   };
@@ -1020,54 +1021,8 @@ export function buildHumanoid(ap, opts = {}) {
       this.eyeMat = m;
     },
     setWeapon: HUMANOID_API.setWeapon,
-    _unusedSetWeapon(w) {
-      if (this.weapon) { this.handR.remove(this.weapon); this.weapon = null; }
-      if (this.weaponL) { this.handL.remove(this.weaponL); this.weaponL = null; }
-      if (!w) return;
-      const built = buildWeapon(w.base, w.rarity);
-      this.weapon = built.group; this.muzzle = built.muzzle;
-      // Origem da arma no centro da palma; a empunhadura fica entre polegar e dedos.
-      built.group.position.set(0, -0.04, WEAPONS[w.base].type === 'gun' ? 0.11 : 0.055);
-      if (WEAPONS[w.base].type !== 'gun') {
-        // A lâmina sobe para a frente (+Z), sem atravessar rosto ou ombro.
-        built.group.rotation.x = Math.PI + 1.4;
-        built.group.rotation.y = 0.55;
-      }
-      this.handR.add(built.group);
-      if (WEAPONS[w.base].dual) {
-        const b2 = buildWeapon(w.base, w.rarity);
-        b2.group.position.copy(built.group.position);
-        b2.group.rotation.x = built.group.rotation.x;
-        b2.group.rotation.y = -built.group.rotation.y;
-        this.weaponL = b2.group; this.handL.add(b2.group);
-      }
-    },
-    // Arma reserva guardada no corpo: lâmina ou arma longa atravessada nas costas
-    // (cabo/cano sobre o ombro direito), pistola no coldre do quadril direito.
-    // Armas: eixo principal em -Y (ponta/cano), cabo/coronha na origem, topo em +Z.
     holster: null,
     setHolster: HUMANOID_API.setHolster,
-    _unusedSetHolster(w) {
-      if (this.holster) { this.holster.parent && this.holster.parent.remove(this.holster); this.holster = null; }
-      if (!w || !WEAPONS[w.base]) return;
-      const built = buildWeapon(w.base, w.rarity);
-      const g = new THREE.Group();
-      g.add(built.group);
-      const W = WEAPONS[w.base], backZ = -(0.2 * 0.7 * Math.max(1, bw * 0.9)) - (zombie ? 0.04 : 0.2);
-      if (W.type === 'gun' && w.base === 'pistola') {
-        g.position.set(-(0.2 * bw + 0.05), 0.16, 0.02); // coldre: cano para baixo, no quadril direito
-        g.rotation.set(0.12, Math.PI / 2, 0.05);
-      } else if (W.type === 'gun') {
-        built.group.rotation.x = Math.PI; // cano para cima (bandoleira)
-        g.position.set(0.12, 0.2, backZ); // coronha no quadril esquerdo, cano sobe até o ombro direito
-        g.rotation.set(0, Math.PI, -0.55);
-      } else {
-        g.position.set(-0.14, 0.72, backZ); // cabo sobre o ombro direito, lâmina desce até o quadril esquerdo
-        g.rotation.set(0, Math.PI, -0.5);
-      }
-      this.torso.add(g);
-      this.holster = g;
-    },
     dispose() {
       mats.forEach((m) => m.dispose());
       modeledHairGeo?.dispose();
@@ -1084,21 +1039,21 @@ const HUMANOID_API = {
   setWeapon(w) {
     if (this.weapon) { this.handR.remove(this.weapon); this.weapon = null; }
     if (this.weaponL) { this.handL.remove(this.weaponL); this.weaponL = null; }
+    this.muzzle = null;
+    this.held = w ? WEAPONS[w.base] : null;
+    for (const joint of [this.handR, this.handL, this.elbowR, this.elbowL]) joint.rotation.set(0, 0, 0);
     if (!w) return;
     const built = buildWeapon(w.base, w.rarity);
     this.weapon = built.group; this.muzzle = built.muzzle;
-    // Origem da arma no centro da palma; a empunhadura fica entre polegar e dedos.
-    built.group.position.set(0, -0.04, WEAPONS[w.base].type === 'gun' ? 0.11 : 0.055);
-    if (WEAPONS[w.base].type !== 'gun') {
-      built.group.rotation.x = Math.PI + 1.4;
-      built.group.rotation.y = 0.55;
-    }
+    const ranged = this.held.type === 'gun';
+    built.group.position.set(0, ranged ? -0.058 : -0.028, ranged ? 0.065 : 0.028);
+    if (!ranged) built.group.rotation.set(-.94, .76, this.held.dual ? -.63 : -.38, 'XYZ');
     this.handR.add(built.group);
     if (WEAPONS[w.base].dual) {
       const b2 = buildWeapon(w.base, w.rarity);
       b2.group.position.copy(built.group.position);
-      b2.group.rotation.x = built.group.rotation.x;
-      b2.group.rotation.y = -built.group.rotation.y;
+      const r = built.group.rotation;
+      b2.group.rotation.set(r.x, -r.y, -r.z, r.order);
       this.weaponL = b2.group; this.handL.add(b2.group);
     }
   },
@@ -1137,6 +1092,30 @@ function wm(geo, material, x, y, z, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz =
   m.castShadow = true;
   return m;
 }
+// Uma malha por luva, compartilhada entre personagens e poses.
+function glove(side, width) {
+  const key = 'glove' + side;
+  if (!geoCache.has(key)) {
+    const pieces = [];
+    function part(w, h, d, x, y, z, tint) {
+      const geo = new THREE.BoxGeometry(w, h, d).translate(x, y, z);
+      const color = new THREE.Color(tint), colors = [];
+      for (let i = 0; i < geo.attributes.position.count; i++) colors.push(color.r, color.g, color.b);
+      geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+      pieces.push(geo);
+    }
+    part(.154,.124,.154,0,.009,0,0x27272b);
+    part(.028,.088,.112,side*.076,.014,0,0x504a40);
+    part(.05,.071,.072,-side*.069,.008,.048,0x6c6052);
+    for (let i=0;i<4;i++) part(.114,.052,.033,0,-.055,.056-i*.037,0x413e3a);
+    geoCache.set(key, mergeGeometries(pieces, false));
+    pieces.forEach(p => p.dispose());
+  }
+  const mesh = new THREE.Mesh(geoCache.get(key), wmat('glove', () => mat(0xffffff, {vertexColors:true})));
+  mesh.scale.setScalar(width / 0.15);
+  return mesh;
+}
+
 const bladeGeoCache = new Map();
 // A katana tem um só gume. O bisel, a face e o dorso encontram-se numa ponta assimétrica.
 const bladeProfiles = {
@@ -1151,7 +1130,7 @@ function edgedBlade(id, len) {
   const key = id + '_' + len;
   if (bladeGeoCache.has(key)) return bladeGeoCache.get(key);
   const positions = [], colors = [];
-  const tones = [0xf4f8fd, 0x9eacb8, 0x677787, 0x9eacb8, 0xf4f8fd].map(c => new THREE.Color(c));
+  const tones = [0xfaffff, 0xc3d6e5, 0x556b84, 0x94aabd, 0x39465d, 0x94aabd, 0x556b84, 0xc3d6e5, 0xfaffff].map(c => new THREE.Color(c));
   const ring = t => {
     const center = profile.curve * len * t * t;
     const width = profile.width * (1 + profile.flare * t);
@@ -1160,13 +1139,16 @@ function edgedBlade(id, len) {
     const ridge = edge + (back - edge) * 0.34;
     const depth = 0.009 * (1 - 0.5 * t) * (1 - point);
     const y = -t * len;
-    return [[edge,y,0], [ridge,y,depth], [back,y,depth*0.61], [back,y,-depth*0.61], [ridge,y,-depth]];
+    const wave = edge + (back-edge) * (0.19 + 0.045 * Math.sin(t * 39));
+    const spine = edge + (back-edge) * 0.82;
+    return [[edge,y,0], [wave,y,depth*.78], [ridge,y,depth], [spine,y,depth*.77],
+      [back,y,depth*.5], [back,y,-depth*.5], [spine,y,-depth*.77], [ridge,y,-depth], [wave,y,-depth*.78]];
   };
   function triangle(a, b, c, color) {
     positions.push(...a, ...b, ...c);
     for (let i = 0; i < 3; i++) colors.push(color.r, color.g, color.b);
   }
-  const steps = 24;
+  const steps = 48;
   for (let i = 0; i < steps; i++) {
     const a = ring(i / steps), b = ring((i + 1) / steps);
     for (let j = 0; j < a.length; j++) {
@@ -1206,6 +1188,9 @@ export function buildWeapon(baseId, rarity = 0) {
   const C = P.cyl, S = P.sphere;
   if (b.type === 'gun') {
     const L = b.len;
+    // Pintura de facção e identificação de raridade para leitura na câmera diagonal.
+    const paint = { pistola: 0x89766b, smg: 0x355f68, escopeta: 0x9b4d2c, fuzil: 0x666d42, precisao: 0x77829a }[baseId];
+    const enamel = wmat('paint-' + baseId, () => mat(paint, { roughness: .53, metalness: .18 }));
     const pistol = baseId === 'pistola', shotgun = baseId === 'escopeta';
     const sniper = baseId === 'precisao';
     const accent = wmat('acc' + rarity, () => mat(rarity >= 2 ? rcol : 0x3a3a3a, { emissive: rarity >= 2 ? rcol : 0x000000, emissiveIntensity: glow * 0.7, metalness: 0.5, roughness: 0.35 }));
@@ -1215,7 +1200,13 @@ export function buildWeapon(baseId, rarity = 0) {
     const profile = (part, points, width, material) => g.add(wm(gunProfile(baseId + ':' + part, points, width), material, 0, 0, 0));
     const bodyEnd = pistol ? L * 0.98 : L * 0.55;
     profile('receiver', [[-0.065,0.022],[bodyEnd-0.025,0.022],[bodyEnd,0.045],[bodyEnd,0.098],
-      [bodyEnd-0.014,0.113],[-0.055,0.113],[-0.073,0.089]], pistol ? 0.082 : 0.096, metal2);
+      [bodyEnd-0.014,0.113],[-0.055,0.113],[-0.073,0.089]], pistol ? 0.082 : 0.096, enamel);
+    const decal = wmat('decal-' + rarity, () => mat(rarity > 0 ? rcol : 0xe9cd86));
+    for (const side of [-1,1]) {
+      for (let i=0; i<2; i++)
+        g.add(wm(box(.006, .018, .074), decal, side * (pistol ? .046 : .053), -bodyEnd*.66 + i*.032, .069, -.28));
+    }
+    g.add(wm(box(.066, .022, .005), decal, 0, -bodyEnd*.66, .119));
     profile('grip', [[-0.045,0.035],[0.035,0.035],[0.012,-0.085],[-0.012,-0.143],
       [-0.082,-0.13],[-0.080,-0.105]], 0.056, grip);
     for (let k = 0; k < 3; k++) g.add(wm(box(0.066,0.059,0.006),metal,0,0.028+k*0.005,-0.058-k*0.019));
@@ -1280,10 +1271,12 @@ export function buildWeapon(baseId, rarity = 0) {
     muzzle.position.set(0, -L - 0.01, 0.07);
   } else {
     const L = b.len;
-    const bladeMat = wmat('edgedSteel' + rarity, () => mat(0xffffff, { vertexColors: true, metalness: 0.57, roughness: 0.24, emissive: rcol, emissiveIntensity: glow }));
+    const bladeMat = wmat('edgedSteel' + rarity, () => mat(0xffffff, { vertexColors: true, metalness: 0.32, roughness: 0.29, emissive: rarity >= 2 ? rcol : 0xabc9e1, emissiveIntensity: 0.075 + glow * 0.24 }));
     const handle = wmat('handle', () => mat(0x1c1c22, { roughness: 0.6 }));
     const gold = wmat('gold', () => mat(0xb08d3a, { metalness: 0.8, roughness: 0.3 }));
+    const trim = wmat('trim-' + rarity, () => mat(rarity > 0 ? rcol : 0xc69142, { metalness: .32 }));
     if (b.pole) {
+      for (let i=0; i<3; i++) g.add(wm(C, trim, 0, -L+.54+i*.061, 0, 0,0,0, .039,.029,.039));
       g.add(wm(C, wmat('pole', () => mat(0x4a3520)), 0, -L / 2 + 0.45, 0, 0, 0, 0, 0.026, L, 0.026));
       g.add(wm(C, gold, 0, -L + 0.48, 0, 0, 0, 0, 0.034, 0.05, 0.034));
       g.add(wm(edgedBlade(baseId, 0.52), bladeMat, 0, -L + 0.46, 0));
@@ -1295,6 +1288,12 @@ export function buildWeapon(baseId, rarity = 0) {
       for (let i = 0; i < 5; i++) {
         const wrap = wmat('gripWrap', () => mat(0x4e4240, { roughness: 0.9 }));
         g.add(wm(box(0.058, 0.008, 0.053), wrap, 0, 0.052 - i * 0.041, 0, 0, 0, i % 2 ? 0.2 : -0.2));
+      }
+      if (baseId === 'nodachi' || baseId === 'wakizashi') {
+        const span = b.dual ? .155 : .255;
+        g.add(wm(box(span,.035,.075), handle, 0,-.143,0));
+        for (const side of [-1,1]) g.add(wm(box(.034,.052,.08),trim,side*span/2,-.15,0,0,0,side*.42));
+        g.add(wm(C,trim,0,-.19,0,0,0,0,.045,.052,.038));
       }
       if (baseId === 'katana') {
         const wrap = wmat('wrap', () => mat(0x9a3430, { roughness: 0.82 }));
