@@ -455,22 +455,75 @@ export class HUD {
     }
     ctx.putImageData(img, 0, 0);
     this.mmBase = c;
+    if (this.g.sight) {
+      const fog = document.createElement('canvas');
+      fog.width = fog.height = Math.ceil(w.size * 3.5);
+      this.unexplored = fog.getContext('2d');
+      this.unexplored.fillStyle = '#0d100f';
+      this.unexplored.fillRect(0, 0, fog.width, fog.height);
+      this.unexplored.globalCompositeOperation = 'destination-out';
+    }
   }
 
   drawMinimap() {
-    const g = this.g, w = g.world, ctx = this.mm, S = 200, k = S / w.size, h = w.half;
-    const X = (x) => (x + h) * k, Z = (z) => (z + h) * k;
+    const g = this.g, w = g.world, ctx = this.mm, S = 200, h = w.half;
+    const size = this.unexplored?.canvas.width ?? S, k = size / w.size;
+    const ox = g.sight ? Math.round(S/2 - (g.player.pos.x + h) * k) : 0;
+    const oz = g.sight ? Math.round(S/2 - (g.player.pos.z + h) * k) : 0;
+    const X = (x) => ox + (x + h) * k, Z = (z) => oz + (z + h) * k;
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(this.mmBase, 0, 0, S, S);
+    ctx.fillStyle = '#080a09';
+    ctx.fillRect(0, 0, S, S);
+    ctx.drawImage(this.mmBase, ox, oz, size, size);
+    if (g.sight) {
+      const points = g.sight.outline;
+      const view = new Path2D();
+      for (let i = 0; i < points.length; i += 2) view.lineTo(X(points[i]), Z(points[i+1]));
+      view.closePath();
+      this.unexplored.setTransform(1, 0, 0, 1, -ox, -oz);
+      this.unexplored.fill(view);
+      ctx.fillStyle = 'rgba(10,14,16,.44)';
+      ctx.fillRect(0, 0, S, S);
+      ctx.drawImage(this.unexplored.canvas, ox, oz);
+      ctx.strokeStyle = 'rgba(177,195,176,.09)';
+      ctx.beginPath();
+      for (let i = ox % 35; i < S; i += 35) { ctx.moveTo(i,0); ctx.lineTo(i,S); }
+      for (let i = oz % 35; i < S; i += 35) { ctx.moveTo(0,i); ctx.lineTo(S,i); }
+      ctx.stroke();
+      const dx = X(w.safe.x) - S/2, dz = Z(w.safe.z) - S/2;
+      const distance = Math.max(Math.abs(dx), Math.abs(dz));
+      if (distance > 94) {
+        ctx.save();
+        ctx.translate(S/2 + 93 * dx/distance, S/2 + 93 * dz/distance);
+        ctx.rotate(Math.atan2(dz,dx));
+        ctx.fillStyle = '#80ef94';
+        ctx.beginPath(); ctx.moveTo(6,0); ctx.lineTo(-5,5); ctx.lineTo(-5,-5); ctx.fill();
+        ctx.restore();
+      }
+      ctx.fillStyle = 'rgba(229,221,158,.24)';
+      ctx.fill(view);
+    }
     // zona segura
     ctx.strokeStyle = '#5fd35f'; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.arc(X(w.safe.x), Z(w.safe.z), w.safe.r * k, 0, Math.PI * 2); ctx.stroke();
     // saque
     ctx.fillStyle = '#ffd23f';
-    for (const c of w.containers) if (!c.looted) ctx.fillRect(X(c.x) - 1, Z(c.z) - 1, c.type === 'tesouro' ? 5 : 2, c.type === 'tesouro' ? 5 : 2);
-    for (const d of g.drops) { ctx.fillStyle = itemInfo(d.item).color; ctx.fillRect(X(d.x) - 1.5, Z(d.z) - 1.5, 3, 3); }
+    for (const c of w.containers) {
+      if (c.looted) continue;
+      if (g.sight && !c.discovered) {
+        if (!g.sight.sees(c, 1)) continue;
+        c.discovered = true;
+      }
+      const size = c.type === 'tesouro' ? 5 : 2;
+      ctx.fillRect(X(c.x) - 1, Z(c.z) - 1, size, size);
+    }
+    for (const d of g.drops) { if (g.sight && !g.sight.sees(d)) continue; ctx.fillStyle = itemInfo(d.item).color; ctx.fillRect(X(d.x) - 1.5, Z(d.z) - 1.5, 3, 3); }
     // ninhos
     for (const n of w.nests) {
+      if (g.sight && !n.discovered) {
+        if (!g.sight.sees(n, 2)) continue;
+        n.discovered = true;
+      }
       ctx.fillStyle = n.alive ? (n.mother ? '#d050ff' : '#a040ff') : '#4a3050';
       ctx.beginPath(); ctx.arc(X(n.x), Z(n.z), n.mother ? 6 : 4, 0, Math.PI * 2); ctx.fill();
       if (n.mother && n.alive && n.shieldOn) { ctx.strokeStyle = '#e0b0ff'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(X(n.x), Z(n.z), 8, 0, Math.PI * 2); ctx.stroke(); }
@@ -478,7 +531,7 @@ export class HUD {
     // zumbis próximos
     const p = g.player.pos;
     for (const z of g.zombies) {
-      if (z.dead) continue;
+      if (z.dead || z.inSight === false) continue;
       const big = z.rank === 'boss' || z.rank === 'miniboss';
       if (!big && Math.hypot(z.pos.x - p.x, z.pos.z - p.z) > 40) continue;
       ctx.fillStyle = z.rank === 'boss' ? '#ff2a2a' : z.rank === 'miniboss' ? '#ff7a1f' : z.rank === 'elite' ? '#ffd23f' : '#c84040';
@@ -515,12 +568,40 @@ export class HUD {
     return [(v.x * 0.5 + 0.5) * innerWidth, (-v.y * 0.5 + 0.5) * innerHeight];
   }
 
+  drawShade(ctx) {
+    // Máscara pequena suavizada ao ampliar. Projeta o chão sem escurecer o HUD.
+    const g = this.g, points = g.sight.outline;
+    if (!this.shade) this.shade = document.createElement('canvas').getContext('2d');
+    const m = this.shade, w = Math.ceil(innerWidth / 12), h = Math.ceil(innerHeight / 12);
+    if (m.canvas.width !== w || m.canvas.height !== h) {
+      m.canvas.width = w;
+      m.canvas.height = h;
+    }
+    m.clearRect(0, 0, w, h);
+    m.fillStyle = 'rgba(3,7,12,' + (0.55 - 0.21 * g.sight.light) + ')';
+    m.beginPath();
+    m.rect(0, 0, w, h);
+    for (let i = 0; i < points.length; i += 2) {
+      const v = this._v.set(points[i], 0, points[i+1]).project(g.camera);
+      const x = (v.x + 1) * w / 2, y = (1 - v.y) * h / 2;
+      if (!i) m.moveTo(x, y);
+      else m.lineTo(x, y);
+    }
+    m.closePath();
+    m.fill('evenodd');
+    ctx.save();
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(m.canvas, 0, 0, innerWidth, innerHeight);
+    ctx.restore();
+  }
+
   drawOverlay(ctx) {
     const g = this.g;
     ctx.clearRect(0, 0, innerWidth, innerHeight);
+    if (g.sight && !g.fps) this.drawShade(ctx);
     ctx.textAlign = 'center';
     for (const z of g.zombies) {
-      if (z.dead) continue;
+      if (z.dead || z.inSight === false) continue;
       const special = z.rank !== 'normal';
       if (!special && z.hp >= z.maxHp) continue;
       if (z.rank === 'boss' && z.state === 'dormant') continue;
@@ -546,7 +627,7 @@ export class HUD {
       ctx.fillStyle = '#5fd35f'; ctx.fillRect(s[0] - 20, s[1], 40 * Math.max(0, r.hp / (r.mhp || 1)), 4);
     }
     for (const n of g.world.nests) {
-      if (!n.alive) continue;
+      if (!n.alive || (g.sight && !g.sight.sees(n, 2))) continue;
       const s = this.project(n.x, n.mother ? 8 : 3.8, n.z);
       if (!s) continue;
       const w = n.mother ? 120 : 70;

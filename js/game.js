@@ -1,3 +1,4 @@
+import { Sight } from './sight.js';
 import { groundDirection, Survival, supplies, provisionNames, rankAt, lootXp } from './expedition.js';
 // ============================================================
 //  PARTIDA — loop principal no mapa (mundo livre)
@@ -121,6 +122,7 @@ export class Game {
     if (opts.coop) this.coop = new Coop(this, role, opts.coop.code, opts.coop.join);
     if (!auth.on) profile.stats.runs++; // com servidor, ele conta
 
+    if (this.survival) this.sight = new Sight();
     this.hud = new HUD(this);
     if (isTouch) { this.touch = new TouchControls(this); this.resize(innerWidth, innerHeight); }
     this.hud.banner(mapDef.name, 'map', this.survival ? 'Busque provisões e sobreviva à noite' : `Destrua os ${this.world.nests.length - 1} ninhos e a Colmeia Mãe`);
@@ -900,6 +902,7 @@ export class Game {
     const daylight = clamp(0.5 + 1.8 * Math.cos((s.hour - 12) * Math.PI / 12), 0, 1);
     this.cover = THREE.MathUtils.damp(this.cover, this.world.shelterAt(p.pos), 5, dt);
     const light = daylight * (1 - 0.79 * this.cover);
+    this.visibilityLight = light;
     this.sun.intensity = 0.055 + 1.65 * light;
     this.sun.color.setHex(0x829fce).lerp(this.daySun, daylight);
     this.skyLight.intensity = 0.18 + 1.05 * light;
@@ -971,6 +974,15 @@ export class Game {
       if (this.autosaveT <= 0) { this.autosaveT = 30; saveProfile(this.profile); }
     }
     this.updateCamera(dt);
+    if (this.sight) {
+      const p = this.player;
+      this.sight.update(p.pos, this.fps ? this.fpsYaw : p.facing, this.visibilityLight ?? 1,
+        this.world.colliders, (p.quiet ? 1.25 : 1.5) + p.y);
+      for (const z of this.zombies) {
+        z.inSight = this.sight.sees(z.pos);
+        z.rig.root.visible = z.inSight;
+      }
+    }
     this.presenceTimer -= dt;
     if (this.presenceTimer <= 0) { this.presenceTimer = 20; this.setGamePresence(true); }
     this.hud.update(dt);

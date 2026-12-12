@@ -145,7 +145,7 @@ export class TouchControls {
     if (!dir) {
       let best = null, bd = g.player.isGun ? 18 : 9;
       for (const z of g.zombies) {
-        if (z.dead) continue;
+        if (z.dead || z.inSight === false) continue;
         const d = Math.hypot(z.pos.x - p.x, z.pos.z - p.z);
         if (d < bd && (d < 4 || g.world.hasLOS(p.x, p.z, z.pos.x, z.pos.z))) { bd = d; best = z.pos; }
       }

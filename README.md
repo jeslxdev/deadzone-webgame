@@ -43,7 +43,7 @@ Conecte via USB ou Bluetooth e pressione um botão com o jogo em foco. Use local
 | View / Menu | Mochila / pausa |
 | Menus | Direcional para navegar, A para confirmar, B para voltar |
 
-No Simulador, a visibilidade cai ao anoitecer e junto às fachadas. Uma lanterna automática acompanha a mira.
+No Simulador, a visibilidade cai ao anoitecer e junto às fachadas. Uma lanterna automática acompanha a mira. Zumbis fora do campo de visão somem da tela e do minimapa. Agachar atrás de uma cobertura pode bloquear sua visão. O minimapa guarda o terreno, os ninhos e os locais de saque descobertos durante a expedição. A seta verde aponta para a base quando ela fica fora do minimapa.
 
 O Simulador usa câmera diagonal com projeção paralela. Pressione **Z** ou clique no analógico esquerdo para andar furtivamente. Isso reduz a velocidade e o alcance de percepção dos zumbis comuns que ainda não entraram em perseguição. O Arcade conserva a câmera original.
 
