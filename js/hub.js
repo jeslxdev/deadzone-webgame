@@ -5,6 +5,7 @@ import { expedition, roomMap } from './expedition.js';
 import * as THREE from 'three';
 import { CLASSES, MAPS, WEAPONS, SHOP, RARITIES, ZOMBIE_TYPES, SKILLS, SKILL_KEY_LABELS, MAX_SKILL_RANK } from './data.js';
 import { canLearn, learnSkill, storeMode } from './rpg.js';
+import { skillInfo } from './techniques.js';
 import { skillCooldown } from './skills.js';
 import { saveProfile, itemValue, itemInfo, xpToNext, exportProfile, randomWeapon, deriveStats, addToBag } from './rpg.js';
 import { auth } from './auth.js';
@@ -28,6 +29,7 @@ export class Hub {
     this.app = app;
     this.p = app.profile;
     this.tab = args.tab || 'maps';
+    this.survival=!!app.simulation;
     const camp = (this.camp = buildCampScene());
     this.scene = camp.scene;
     this.camera = new THREE.PerspectiveCamera(38, innerWidth / innerHeight, 0.1, 200);
@@ -129,10 +131,10 @@ export class Hub {
         <div class="row gap"><input id="rm-code" maxlength="4" placeholder="ABCD" value="${inv ? inv.toUpperCase() : ''}"><button class="btn sm" id="rm-join">Entrar na sala</button></div>
       </div>`;
     body.innerHTML = (online ? roomPanel : '<p class="dim sm">Modo offline: para jogar com amigos, rode o jogo com <b>node server.js</b>.</p>') + `<div class="expedition-picker" role="group" aria-label="Modo de jogo">
-      <button data-mode="arcade" aria-pressed="${!simulation}"><b>Arcade</b><small>Combate rápido • hordas e combos</small></button>
-      <button data-mode="sim" aria-pressed="${simulation}"><b>Simulador</b><small>Fome, sede, fadiga e noites escuras</small></button>
+      <button data-mode="arcade" aria-pressed="${!simulation}"><b>Arcade</b><small>Hack and slash • combos e esquivas</small></button>
+      <button data-mode="sim" aria-pressed="${simulation}"><b>Simulador</b><small>Sobrevivência • furtividade e esforço</small></button>
     </div>
-    ${simulation ? '<p class="dim sm">Saqueie 5 locais e sobreviva à noite. Pare para descansar. Coma [3] e beba [4]. Provisões e perícia duram uma expedição.</p>' : ''}
+    ${simulation ? '<p class="dim sm">Saqueie 5 locais e sobreviva à noite. As habilidades mudam com o modo. Veja a aba Habilidades. Pare para descansar. Coma [3] e beba [4]. Provisões e perícia duram uma expedição.</p>' : ''}
     <p class="dim">${simulation ? 'Extraia quando quiser ou enfrente a colmeia para limpar a zona.' : 'Destrua os ninhos, a colmeia e o chefe.'} <b>Volte à base para extrair o loot.</b> A cada 5 saques, +18 XP e busca mais rápida até o grau 4.</p>
       ${MAPS.map((m, i) => {
         const un = this.mapUnlocked(i), cl = p.cleared.includes(m.id);
@@ -152,7 +154,7 @@ export class Hub {
     body.querySelectorAll('[data-mode]').forEach(b => {
       b.disabled = !!room && !room.host;
       b.onclick = () => {
-        this.survival = b.dataset.mode === 'sim';
+        this.app.simulation = this.survival = b.dataset.mode === 'sim';
         this.renderMaps(body);
       };
     });
@@ -320,10 +322,10 @@ export class Hub {
 
   renderSkills(body) {
     const p = this.p;
-    const list = Object.entries(SKILLS).filter(([, S]) => S.cls === p.cls || S.cls === 'all').sort((a, b) => a[1].lvl - b[1].lvl);
-    body.innerHTML = `<div class="sk-head">Pontos de habilidade: <b class="${p.sp ? 'hl' : ''}">${p.sp}</b> <span class="dim">(+1 por nível)</span></div>
-      <div class="sk-slots">${p.skills.slots.map((id, i) => `<div class="sk-slot"><span class="s-key">${SKILL_KEY_LABELS[i]}</span>${id ? icon(SKILLS[id].icon) + '<span>' + SKILLS[id].name + '</span>' : '<span class="dim">vazio</span>'}</div>`).join('')}</div>
-      <p class="dim sm">Combine golpes: LMB encadeia 3 ataques (o 3º é o finalizador), RMB é o ataque pesado, atacar logo após a esquiva dá +50% de dano. Acertos seguidos aumentam o COMBO (+1% de dano por acerto, até +30%).</p>
+    const list = Object.keys(SKILLS).map(id=>[id,skillInfo(id,this.survival)]).filter(([, S]) => S.cls === p.cls || S.cls === 'all').sort((a, b) => a[1].lvl - b[1].lvl);
+    body.innerHTML = `<div class="sk-head">${this.survival ? "Simulador" : "Arcade"} · Pontos de habilidade: <b class="${p.sp ? 'hl' : ''}">${p.sp}</b> <span class="dim">(+1 por nível)</span></div>
+      <div class="sk-slots">${p.skills.slots.map((id, i) => `<div class="sk-slot"><span class="s-key">${SKILL_KEY_LABELS[i]}</span>${id ? icon(SKILLS[id].icon) + '<span>' + skillInfo(id,this.survival).name + '</span>' : '<span class="dim">vazio</span>'}</div>`).join('')}</div>
+      <p class="dim sm">${this.survival ? "Os mesmos pontos desbloqueiam técnicas nos dois modos. Mire antes do contato. O cansaço retarda cada golpe. Shift dá um passo rápido sem imunidade." : "LMB encadeia 3 ataques (o 3º é o finalizador), RMB é o ataque pesado, atacar logo após a esquiva dá +50% de dano. Acertos seguidos aumentam o COMBO (+1% de dano por acerto, até +30%)."}</p>
       ${list.map(([id, S]) => {
         const r = p.skills.learned[id] || 0, locked = p.level < S.lvl;
         const pips = Array.from({ length: MAX_SKILL_RANK }, (_, k) => `<i class="${k < r ? 'on' : ''}"></i>`).join('');
@@ -331,7 +333,7 @@ export class Hub {
           <div class="sk-ic">${icon(S.icon)}</div>
           <div class="sk-body"><div class="sk-name">${S.name} <span class="pips">${pips}</span></div>
             <div class="sk-desc">${S.desc}</div>
-            <div class="sk-meta">Recarga ${skillCooldown(id, Math.max(1, r)).toFixed(1)}s · ${S.cls === 'all' ? 'Universal' : CLASSES[S.cls].name} · ${locked ? '<span class="warn">Requer nível ' + S.lvl + '</span>' : 'Nível ' + S.lvl + '+'}</div>
+            <div class="sk-meta">${S.cost ? S.cost+" de fadiga · " : ""}Recarga ${skillCooldown(id, Math.max(1, r)).toFixed(1)}s · ${S.cls === 'all' ? 'Universal' : CLASSES[S.cls].name} · ${locked ? '<span class="warn">Requer nível ' + S.lvl + '</span>' : 'Nível ' + S.lvl + '+'}</div>
           </div>
           <div class="sk-actions">
             ${canLearn(p, id) ? `<button class="btn sm" data-learn="${id}">${r ? 'Melhorar' : 'Aprender'} (1 pt)</button>` : ''}

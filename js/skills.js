@@ -45,25 +45,30 @@ export function castSkill(pl, id, rank, aim, ang) {
   };
   switch (id) {
     case 'granada': {
+      pl.throwT=.32;
       const t = toAim(13);
       g.spawnGrenade(p.x, p.z, t.x, t.z, 70 * st.gun * pw);
       break;
     }
     case 'rajada':
+      if (!pl.isGun) return false;
       pl.rapidT = 4 + (rank - 1); pl.ammo = pl.w.mag; pl.reloadT = 0;
       g.hud.toast(`${icon('rajada')} Rajada Tática!`, 'skill');
       break;
     case 'investida':
       pl.lunge = { t: 0.24, dx, dz, speed: 36, dmg: 48 * pw, hit: new Set() };
+      pl.atkKind = "thrust"; pl.netAtk++;
       pl.invuln = 0.35; pl.attackAnim = 1; pl.attackDur = 0.24;
       fx.slash(p.x, p.z, ang, 1.2, 3, 0xbfe6ff);
       sfx.dash(); sfx.slash(true, pl.profile.equipped.base);
       break;
     case 'tempestade':
+      pl.whirl = 0; pl.netAtk++;
       pl.spinT = 2.5 + 0.5 * (rank - 1); pl.spinTick = 0; pl.spinDmg = 15 * pw;
       break;
     case 'onda':
       g.skillObjs.push(new Wave(g, p.x, p.z, ang, 42 * st.melee * pw));
+      pl.atkKind = "rise"; pl.netAtk++;
       pl.attackAnim = 1; pl.attackDur = 0.2; pl.swingDir *= -1;
       sfx.slash(true, pl.profile.equipped.base);
       break;
@@ -98,6 +103,7 @@ export function castSkill(pl, id, rank, aim, ang) {
       break;
     }
     case 'mina': {
+      pl.throwT=.32;
       const t = toAim(10);
       g.skillObjs.push(new Mine(g, t.x, t.z, 95 * st.gun * pw));
       sfx.reload();
@@ -152,6 +158,60 @@ export function castSkill(pl, id, rank, aim, ang) {
 // ---------- Objetos de skill ----------
 const waveMat = new THREE.MeshBasicMaterial({ color: 0x9fe8ff, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
 const waveGeo = new THREE.RingGeometry(1.1, 1.6, 24, 1, 0, 1.6);
+// Simulator skills share equipment and ranks, but resolve at physical contact.
+export function resolveAction(pl,a) {
+  const g=pl.game, p=pl.pos, sim=g.survival, {id,rank,angle}=a;
+  const scale=skillPower(rank)*pl.stats.skillPower;
+  const forward=Math.sin(angle), side=Math.cos(angle);
+  switch(id) {
+    case 'furia':
+    case 'adrenalina':
+      sim.fatigue=Math.max(0,sim.fatigue-(id==='furia'?26:13)*scale);
+      if(id==='adrenalina'){pl.adrenT=3+rank;pl.adrenHeal=0;}
+      return;
+    case 'grito':
+      g.noiseAt(p.x,p.z,30+rank*4);
+      sfx.swing();
+      return;
+    case 'torreta':
+    case 'granada': {
+      // Stop at solid cover instead of throwing through windows and walls.
+      let x=p.x,z=p.z;
+      for(let d=.15;d<=a.distance;d+=.15) {
+        const u=p.x+forward*d,v=p.z+side*d;
+        if(g.world.pointBlocked(u,v,1.15)||Math.max(Math.abs(u),Math.abs(v))>=g.world.half)break;
+        x=u;z=v;
+      }
+      if(id==='granada')g.spawnGrenade(p.x,p.z,x,z,67*pl.stats.gun*scale);
+      else {
+        g.effects.particles(x,.24,z,6,0xc6bc9d,1.3,.34,.7);
+        sfx.reload();g.noiseAt(x,z,17+rank*4);
+      }
+      return;
+    }
+    case 'mina':
+      g.skillObjs.push(new Mine(g,p.x,p.z,86*pl.stats.gun*scale));
+      sfx.reload();return;
+    case 'chumbo':
+    case 'rajada':
+    case 'perfurante':
+      pl.fire(angle,{id,scale});
+      return;
+  }
+  const force = id==='tempestade'||id==='chute'||(id==='heavy'&&pl.isGun);
+  const heavy=id==='sismico'||id==='heavy';
+  const reach=force?1.5:Math.min(2.85,pl.w.len+1.04)+(id==='investida' ? .32:0);
+  const arc=id==='investida' ? .8:id==='onda'?2.65:force?1.86:heavy?1.24:1.62;
+  const power=id==='strike'||id==='heavy'?1:scale;
+  const damage=force?8:id==='sismico'?pl.w.dmg*2.45:heavy?pl.w.dmg*1.85:
+    pl.w.dmg*(id==='milcortes' ? .84:id==='investida'?1.42:1);
+  const hit=pl.hitAround(reach,{ang:angle,arc},damage*power,null,
+    force?12*power:heavy?7:3,force ? .9:heavy ? .68:.16,heavy,true);
+  pl.netAtk++;
+  if(force)sfx.swing();else sfx.slash(heavy,pl.profile.equipped.base);
+  if(hit){sfx.hit(heavy);pl.recoil=.2;}
+}
+
 class Wave {
   constructor(g, x, z, ang, dmg) {
     this.g = g; this.x = x; this.z = z; this.dx = Math.sin(ang); this.dz = Math.cos(ang); this.dmg = dmg; this.left = 16; this.hit = new Set();

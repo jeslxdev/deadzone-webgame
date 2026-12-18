@@ -56,7 +56,7 @@ export function createPost(renderer) {
   // criado só quando a opção está ligada (economiza memória em aparelhos fracos)
   function build() {
     renderer.getSize(size);
-    const target = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: 4 });
+    const target = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: 2 });
     composer = new EffectComposer(renderer, target);
     renderPass = new RenderPass(new THREE.Scene(), new THREE.PerspectiveCamera());
     composer.addPass(renderPass);
@@ -82,6 +82,8 @@ export function createPost(renderer) {
       if (!composer) build();
       renderPass.scene = scene; renderPass.camera = camera;
       grade.uniforms.saturation.value = scene.userData.saturation ?? 0.86;
+      grade.uniforms.grain.value = scene.userData.field ? .012 : .035;
+      grade.uniforms.vignette.value = scene.userData.field ? .32 : .42;
       grade.uniforms.time.value = ((performance.now() - t0) / 1000) % 100;
       composer.render();
     },

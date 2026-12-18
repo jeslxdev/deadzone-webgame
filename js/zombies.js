@@ -87,7 +87,7 @@ export class Zombie {
     blob.scale.setScalar(T.build === 'gordo' ? 0.75 : 0.55);
     rig.root.add(blob);
     this.blob = blob;
-    if (R.color) {
+    if (R.color && (!game.survival || this.rank === "boss")) {
       const ring = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: R.color, transparent: true, opacity: 0.85, depthWrite: false }));
       ring.rotation.x = -Math.PI / 2;
       ring.position.y = 0.06;

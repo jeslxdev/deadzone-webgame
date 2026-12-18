@@ -8,7 +8,8 @@ import { groundDirection } from './expedition.js';
 //    recarregar, mochila, pausa e tela cheia
 //  Os toques são convertidos nas mesmas entradas do teclado/mouse.
 // ============================================================
-import { SKILLS } from './data.js';
+
+import { skillInfo } from './techniques.js';
 import { skillCooldown } from './skills.js';
 import { icon } from './icons.js';
 import { el } from './util.js';
@@ -26,14 +27,15 @@ export class TouchControls {
     const p = game.profile, slots = p.skills.slots;
     const gun = game.player.isGun;
     const skillBtn = (i) => {
-      const id = slots[i], S = id && SKILLS[id];
-      return `<button class="t-btn t-skill t-s${i} ${S ? '' : 'empty'}" data-key="${['KeyQ', 'KeyF', 'KeyG', 'KeyV'][i]}" data-skill="${id || ''}">${S ? icon(S.icon) : ''}<span class="t-cd"></span></button>`;
+      const id = slots[i], S = id && skillInfo(id,game.survival);
+      return `<button class="t-btn t-skill t-s${i} ${S ? '' : 'empty'}" data-key="${['KeyQ', 'KeyF', 'KeyG', 'KeyV'][i]}" aria-label="${S?.name || 'Vazio'}" data-skill="${id || ''}">${S ? icon(S.icon) : ''}<span class="t-cd"></span></button>`;
     };
     this.root = el(`<div class="touch-ui" id="touch-ui">
       <div class="t-move" id="t-move"><div class="t-base hidden"><div class="t-knob"></div></div><div class="t-hint">Arraste para andar</div></div>
       <div class="t-top">
         <button class="t-mini" data-act="zoom-in" aria-label="Aproximar câmera">+</button>
         <button class="t-mini" data-act="zoom-out" aria-label="Afastar câmera">−</button>
+        ${game.survival ? '<button class="t-mini t-sneak" data-key="KeyZ" aria-label="Furtivo" aria-pressed="false">Z</button>' : ''}
         <button class="t-mini" data-key="KeyB" aria-label="Primeira pessoa">${icon('camera')}</button>
         <button class="t-mini" data-key="Tab">${icon('mochila')}</button>
         <button class="t-mini" data-key="Escape">${icon('fechar')}</button>
@@ -52,6 +54,18 @@ export class TouchControls {
       <div class="t-rotate-hint hidden">${icon('camera')} Dica: deite o celular para ver mais do mapa <button class="t-x">${icon('fechar')}</button></div>
     </div>`);
     document.getElementById('hud').appendChild(this.root);
+    this.sneak=this.root.querySelector('.t-sneak');
+    // A altura muda com a modalidade, o texto do saque e a orientação.
+    const hud = this.root.parentElement;
+    const vitals = hud.querySelector('.hud-tl');
+    const objective = hud.querySelector('.hud-top');
+    const measure = () => {
+      hud.style.setProperty('--vitals-bottom', Math.ceil(vitals.offsetTop + vitals.offsetHeight) + 'px');
+      hud.style.setProperty('--objective-h', Math.ceil(objective.offsetHeight) + 'px');
+    };
+    this.layout = new ResizeObserver(measure);
+    for (const panel of [vitals, objective, this.root]) this.layout.observe(panel);
+    measure();
     this.knobBase = this.root.querySelector('.t-base');
     this.knob = this.root.querySelector('.t-knob');
     this.useBtn = this.root.querySelector('.t-use');
@@ -162,6 +176,10 @@ export class TouchControls {
 
   update() {
     const g = this.g, pl = g.player, slots = g.profile.skills.slots;
+    if(this.sneak && this.wasSneaking!==!!pl.sneaking){
+      this.wasSneaking=!!pl.sneaking;
+      this.sneak.setAttribute('aria-pressed',String(this.wasSneaking));
+    }
     const cd = (btn, t, max) => { const s = btn && btn.querySelector('.t-cd'); if (!s) return; s.style.height = Math.max(0, t / max) * 100 + '%'; btn.classList.toggle('cool', t > 0); };
     this.root.querySelectorAll('.t-skill').forEach((b, i) => { const id = slots[i]; if (id) cd(b, pl.cds[id] || 0, skillCooldown(id, g.profile.skills.learned[id] || 1)); });
     cd(this.root.querySelector('.t-heavy'), pl.heavyCd, pl.isGun ? 0.75 : 1.1);
@@ -188,5 +206,5 @@ export class TouchControls {
     if (c2) this.root.querySelector('#t-c2').textContent = c2.textContent;
   }
 
-  dispose() { this.root.remove(); this.g.input.moveVec = null; }
+  dispose() { this.layout.disconnect(); this.root.remove(); this.g.input.moveVec = null; }
 }

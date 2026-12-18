@@ -47,7 +47,11 @@ const INSET = 0.02; // afasta o UV da borda (evita "vazar" o pixel vizinho)
 // Caixa com UV do layout. rows = [r0, r1] fatia vertical das faces laterais (membros em 2 blocos).
 // texH 32 = skin antiga: membros esquerdos espelham os direitos.
 function boxUV(w, h, d, cx, cy, cz, reg, rows, texH, opts = {}) {
-  const g = new THREE.BoxGeometry(w, h, d).toNonIndexed();
+  // Subdivide only the outline. Keep the original flat UV islands and
+  // joint rows so old skins, overlays and the equipment sockets still fit.
+  const body = reg === MC.body || reg === MC.jacket;
+  const head = reg === MC.head || reg === MC.hat;
+  const g = new THREE.BoxGeometry(w,h,d,reg?2:1,body||head?2:1,reg?2:1).toNonIndexed();
   g.translate(cx, cy, cz);
   const pos = g.attributes.position, nor = g.attributes.normal;
   const uv = new Float32Array(pos.count * 2);
@@ -88,6 +92,28 @@ function boxUV(w, h, d, cx, cy, cz, reg, rows, texH, opts = {}) {
     u = Math.min(1 - inX, Math.max(inX, u)); v = Math.min(1 - inY, Math.max(inY, v));
     uv[i * 2] = (fx + u * fw) / 64;
     uv[i * 2 + 1] = 1 - (fy + v * fh) / texH;
+  }
+  if(reg) {
+    const legs = reg.s[1]===12 && !body && (reg.o[0]===0 || reg.o[0]===16);
+    for(let i=0;i<pos.count;i++){
+      let x=pos.getX(i)-cx, y=pos.getY(i)-cy, z=pos.getZ(i)-cz;
+      const corner=Math.abs(x)>w*.45 && Math.abs(z)>d*.45;
+      const k=corner ? (head ? .78:.83) : 1;
+      const lower=y<-.35*h;
+      x*=k;z*=k;
+      if(head){
+        if(lower){x*=.82;z*=.87;}
+        if(y>.35*h){x*=.92;z*=.92;}
+      } else if(body) {
+        x*=lower ? .86:1;
+        if(y>.35*h && Math.abs(x)>w*.3)y-=.027;
+      } else if(rows){
+        x*=lower?(legs ? .88:.81):1;
+        if(legs && rows[0]===6 && lower && z>0) z+=.096;
+      }
+      pos.setXYZ(i,cx+x,cy+y,cz+z);
+    }
+    g.computeVertexNormals();
   }
   g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   return g;

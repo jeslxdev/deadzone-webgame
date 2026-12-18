@@ -45,6 +45,7 @@ export class Game {
     this.presenceTimer = 0;
     this.setGamePresence(true);
     this.time = 0;
+    this.farFrame=0;
     this.ended = null;
     this.paused = false;
     this.invOpen = false;
@@ -57,7 +58,8 @@ export class Game {
     this.overhead = this.survival ? new THREE.OrthographicCamera(-12, 12, 8, -8, 0.1, 180) : this.perspective;
     this.camera = this.overhead;
     this.camera.aspect = innerWidth / innerHeight;
-    if (this.survival) scene.userData.saturation = 0.63;
+    scene.userData.saturation = this.survival ? .79 : .91;
+    scene.userData.field = true;
 
     this.skyLight = new THREE.HemisphereLight(C.ambient, 0x2a241e, 1.7);
     scene.add(this.skyLight);
@@ -65,7 +67,8 @@ export class Game {
     sun.castShadow = true;
     sun.shadow.mapSize.set(lowPower ? 1024 : 2048, lowPower ? 1024 : 2048);
     const sc = sun.shadow.camera;
-    sc.left = -46; sc.right = 46; sc.top = 46; sc.bottom = -46; sc.near = 1; sc.far = 150;
+    const extent = this.survival ? 25 : 33;
+    sc.left = -extent; sc.right = extent; sc.top = extent; sc.bottom = -extent; sc.near = 1; sc.far = 150;
     sun.shadow.bias = -0.0006;
     sun.shadow.normalBias = 0.03;
     scene.add(sun, sun.target);
@@ -75,11 +78,15 @@ export class Game {
       this.dayFog = scene.fog.color.clone();
       this.daySky = scene.background.clone();
       this.daySun = sun.color.clone();
+      this.dusk = new THREE.Color(0xf48347);
       this.cover = 0;
       this.beam = new THREE.SpotLight(0xffe5bc, 0, 10, 0.48, 0.75, 1.4);
       scene.add(this.beam, this.beam.target);
     }
 
+    this.skyLight.color.lerp(new THREE.Color(0xb6c9da), .64);
+    this.sun.color.lerp(new THREE.Color(0xffebca), .56);
+    if (this.survival) this.daySun.copy(this.sun.color);
     this.seed = opts.seed ?? ((Math.random() * 1e9) | 0);
     this.world = createWorld(scene, mapDef, this.seed);
     this.effects = new Effects(scene);
@@ -113,6 +120,8 @@ export class Game {
     this.cam = { target: this.player.pos.clone(), dist: this.survival ? 24 : isTouch ? 27 : 34, pitch: this.survival ? 0.59 : 0.98, locked: true };
     this.fps = false; this.fpsYaw = 0; this.fpsPitch = 0; // visão em 1ª pessoa (tecla B / rolar até o fim)
     this.raycaster = new THREE.Raycaster();
+    this.pointerNDC=new THREE.Vector2();
+    this.pointerHit=new THREE.Vector3();
     this.aimPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -1.0);
     this.groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 
@@ -256,12 +265,12 @@ export class Game {
   }
 
   // ---------- Projéteis ----------
-  spawnBullet(x, y, z, ang, dmg, crit, range, pierce, weapon = 'fuzil') {
+  spawnBullet(x, y, z, ang, dmg, crit, range, pierce, weapon = 'fuzil', knock = 2.2) {
     const mesh = makeRound(weapon);
     mesh.position.set(x, y, z);
     mesh.rotation.y = ang;
     this.scene.add(mesh);
-    this.bullets.push({ x, y, z, dx: Math.sin(ang), dz: Math.cos(ang), dmg, crit, left: range, pierce, hit: new Set(), mesh });
+    this.bullets.push({ x, y, z, dx: Math.sin(ang), dz: Math.cos(ang), dmg, crit, left: range, pierce, hit: new Set(), mesh, knock });
   }
 
   spawnEnemyShot(x, y, z, ang, speed, dmg, color, r) {
@@ -288,15 +297,19 @@ export class Game {
       while (travel > 0 && !dead) {
         const step = Math.min(0.5, travel);
         travel -= step; b.left -= step;
-        b.x += b.dx * step; b.z += b.dz * step;
+        const nextX=b.x+b.dx*step,nextZ=b.z+b.dz*step;
+        if(this.survival && !w.clearPath(b,{x:nextX,z:nextZ},b.y)){
+          this.effects.sparks(b.x,b.y,b.z);dead=true;break;
+        }
+        b.x=nextX;b.z=nextZ;
         if (b.left <= 0) { dead = true; break; }
-        if (w.pointBlocked(b.x, b.z, b.y)) { this.effects.sparks(b.x, b.y, b.z); dead = true; break; }
+        if (!this.survival && w.pointBlocked(b.x, b.z, b.y)) { this.effects.sparks(b.x, b.y, b.z); dead = true; break; }
         for (let k = 0; k < zs.length; k++) {
           const z = zs[k];
           if (z.dead || b.hit.has(z)) continue;
           const dx = z.pos.x - b.x, dz = z.pos.z - b.z, rr = z.radius + 0.2;
           if (dx * dx + dz * dz > rr * rr) continue;
-          z.takeDamage(b.dmg, { crit: b.crit, kx: b.dx * 2.2, kz: b.dz * 2.2 });
+          z.takeDamage(b.dmg, { crit: b.crit, kx: b.dx * b.knock, kz: b.dz * b.knock });
           this.addCombo();
           b.hit.add(z);
           if (b.pierce-- <= 0) { dead = true; break; }
@@ -344,7 +357,13 @@ export class Game {
     }
   }
 
+  noiseAt(x,z,radius) {
+    if(!this.sounds)return;
+    if(this.coop?.isClient) net.sendTo(net.room.hostId,{k:'noise',x,z,radius});
+    else this.sounds.emit(this,{x,z},radius);
+  }
   explode(x, z, radius, dmg, opts = {}) {
+    if(opts.fromPlayer)this.noiseAt(x,z,44);
     this.effects.explosion(x, z, radius, opts.color || 0xff7a2a);
     sfx.explode();
     const pd = Math.hypot(this.player.pos.x - x, this.player.pos.z - z);
@@ -353,7 +372,7 @@ export class Game {
       for (const zb of this.zombies) {
         if (zb.dead || zb === opts.source) continue;
         const d = Math.hypot(zb.pos.x - x, zb.pos.z - z);
-        if (d > radius + zb.radius) continue;
+        if (d > radius + zb.radius || (this.survival && !this.world.clearPath({x,z},zb.pos,1))) continue;
         const f = 1 - (d / (radius + zb.radius)) * 0.5;
         const mult = opts.fromPlayer ? 1 : 0.6;
         const crit = opts.fromPlayer && Math.random() < this.player.stats.crit;
@@ -375,7 +394,7 @@ export class Game {
 
   shake() {}
   // combo: cada acerto soma; dano extra de até +30%; zera após 2,5s sem acertar
-  addCombo() { const c = this.combo; c.n++; c.t = 2.5; if (c.n > c.best) c.best = c.n; }
+  addCombo() { if(this.survival)return; const c = this.combo; c.n++; c.t = 2.5; if (c.n > c.best) c.best = c.n; }
   comboMult() { return 1 + Math.min(0.3, this.combo.n * 0.01); }
   // "hit-stop": congela o mundo por um instante para dar peso ao golpe
   hitStop(t) { this.hitStopT = Math.max(this.hitStopT || 0, t); this.shake(0.12); }
@@ -588,7 +607,7 @@ export class Game {
     for (const c of this.world.containers) {
       if (c.looted || c.pending) continue;
       const d = Math.hypot(c.x - p.x, c.z - p.z);
-      if (d < c.radius && d < bd) { bd = d; best = { kind: 'container', c, label: 'Saquear ' + c.def.name + (this.survival ? ' • ' + provisionNames[supplies[c.type]] : ''),
+      if (d < c.radius && d < bd && this.world.clearPath(p,c,this.player.y+1.2,0,c.collider)) { bd = d; best = { kind: 'container', c, label: 'Saquear ' + c.def.name + (this.survival ? ' • ' + provisionNames[supplies[c.type]] : ''),
         time: +(c.def.time * (this.survival ? 1.25 : 1) / (1 + 0.1 * rankAt(this.run.looted))).toFixed(2) }; }
     }
     const e = this.world.extraction;
@@ -602,7 +621,7 @@ export class Game {
     if (this.player.dead) { this.channel = null; this.hud.prompt(null); return; }
     if (this.channel) {
       const moved = inp.pad?.move.some(Boolean) || ['KeyW', 'KeyA', 'KeyS', 'KeyD'].some((k) => inp.key(k)) || inp.clicked(2);
-      if (!inp.key('KeyE') || moved) { this.channel = null; }
+      if (!inp.key('KeyE') || moved || this.findInteractable()?.c!==this.channel.target.c) { this.channel = null; }
       else {
         this.channel.t += dt;
         if (this.channel.t >= this.channel.dur) {
@@ -620,7 +639,7 @@ export class Game {
     }
     const it = this.channel ? this.channel.target : this.findInteractable();
     this.hud.prompt(it ? `<kbd>${inp.pad ? "X" : "E"}</kbd> ${it.label}${this.channel ? '' : ` <span class="dim">(segure ${it.time}s)</span>`}` : null);
-    if (!this.channel && it && inp.pressed('KeyE')) {
+    if (!this.channel && !this.player.action && it && inp.pressed('KeyE')) {
       this.channel = { target: it, t: 0, dur: it.time / (1 + this.profile.attrs.agi * 0.01) };
     }
   }
@@ -774,7 +793,7 @@ export class Game {
       // Segue a posição sem deslocamentos adicionais provocados pela mira.
       cam.goal = cam.goal || new THREE.Vector3();
       cam.goal.set(p.x, 0, p.z);
-      cam.target.lerp(cam.goal, 1 - Math.exp(-dt * 5.5));
+      cam.target.lerp(cam.goal, 1 - Math.exp(-dt * (this.survival ? 7 : 10)));
     }
     else {
       const sp = 32 * (cam.dist / 27) * dt, m = 14;
@@ -794,10 +813,11 @@ export class Game {
       else cam.dist = clamp(cam.dist + inp.wheel * 2.5, 18, 52);
     }
     if (this.fps) { this.updateFpsCamera(dt); return; }
+    cam.zoomDist = THREE.MathUtils.damp(cam.zoomDist ?? cam.dist, cam.dist, 14, dt);
     const c = this.camera;
     if (this.survival) {
       // Projeção paralela mantém a escala dos personagens ao longo da rua.
-      const half = cam.dist * 0.265;
+      const half = cam.zoomDist * 0.265;
       c.top = half; c.bottom = -half;
       c.right = half * c.aspect; c.left = -c.right;
       c.updateProjectionMatrix();
@@ -806,7 +826,7 @@ export class Game {
     } else {
       const fov = isTouch ? 46 : 40;
       if (c.fov !== fov) { c.fov = fov; c.updateProjectionMatrix(); }
-      c.position.set(cam.target.x, cam.dist * Math.sin(cam.pitch), cam.target.z + cam.dist * Math.cos(cam.pitch));
+      c.position.set(cam.target.x, cam.zoomDist * Math.sin(cam.pitch), cam.target.z + cam.zoomDist * Math.cos(cam.pitch));
     }
     c.lookAt(cam.target.x,0,cam.target.z);
     this.sun.position.set(p.x - 22, 45, p.z + 18);
@@ -818,9 +838,10 @@ export class Game {
     updateOcclusionWindow(c, feet, true);
 
     // Mira = interseção do mouse com plano y=1
-    const ndc = new THREE.Vector2((inp.mx / innerWidth) * 2 - 1, -(inp.my / innerHeight) * 2 + 1);
+    const ndc = this.pointerNDC.set((inp.mx / innerWidth) * 2 - 1, -(inp.my / innerHeight) * 2 + 1);
+    this.aimPlane.constant=-(pl.y+1);
     this.raycaster.setFromCamera(ndc, c);
-    const hit = new THREE.Vector3();
+    const hit = this.pointerHit;
     if (inp.pad) {
       const [ax, ay] = inp.pad.aim;
       const [dx, dz] = groundDirection(ax, ay / Math.sin(cam.pitch), this.survival);
@@ -918,18 +939,20 @@ export class Game {
     const hurt = s.tick(dt, this.time, this.playerInSafeZone(), this.bag.length / p.stats.bagSlots);
     const daylight = clamp(0.5 + 1.8 * Math.cos((s.hour - 12) * Math.PI / 12), 0, 1);
     this.cover = THREE.MathUtils.damp(this.cover, this.world.shelterAt(p.pos), 5, dt);
-    const light = daylight * (1 - 0.79 * this.cover);
+    const light = daylight * (1 - 0.62 * this.cover);
     this.visibilityLight = light;
-    this.sun.intensity = 0.055 + 1.65 * light;
-    this.sun.color.setHex(0x829fce).lerp(this.daySun, daylight);
-    this.skyLight.intensity = 0.18 + 1.05 * light;
+    const warm = Math.sin(daylight*Math.PI);
+    this.sun.intensity = 0.055 + 2.12 * light;
+    this.sun.color.setHex(0x829fce).lerp(this.daySun,daylight).lerp(this.dusk,warm*.76);
+    this.scene.environmentIntensity=.065+.23*light;
+    this.skyLight.intensity = 0.18 + 1.38 * light;
     this.scene.background.setHex(0x060911).lerp(this.daySky, daylight);
     const fog = this.scene.fog;
     fog.color.setHex(0x080d17).lerp(this.dayFog, light);
     // A câmera isométrica fica a 38 unidades do centro.
     fog.near = this.fps ? 5 + light * 19 : 39 + light * 6;
     fog.far = this.fps ? 18 + light * 70 : 51 + light * 59;
-    this.playerLight.intensity = this.fps ? 0.55 : 3.4;
+    this.playerLight.intensity = this.fps ? 0.55 : 3.4 + this.cover*daylight*5;
     this.playerLight.distance = 6;
     const angle = this.fps ? this.fpsYaw : p.facing;
     const reach = this.world.hasLOS(p.pos.x, p.pos.z, p.pos.x + Math.sin(angle) * 4, p.pos.z + Math.cos(angle) * 4) ? 10 : 4;
@@ -958,9 +981,13 @@ export class Game {
     if (inp.clicked(0) || inp.justPressed.size) initAudio();
 
     if ((!this.paused && !this.invOpen) || this.coop) {
-      if (this.hitStopT > 0) { this.hitStopT -= dt; dt *= 0.06; }
+      if (this.hitStopT > 0) {
+        const held=Math.min(dt,this.hitStopT);
+        this.hitStopT-=held;
+        dt-=held*.94;
+      }
       this.time += dt;
-      this.world.update(dt);
+      this.world.update(dt,this.player.pos);
       if (this.survival && !this.player.dead && !this.ended) this.updateSurvival(dt);
       this.player.update(dt, inp);
       if (this.sounds && !this.coop?.isClient) {
@@ -973,12 +1000,17 @@ export class Game {
         this.flowT = 0.25; this.flowCell = pc;
         this.world.computeField(this.player.pos.x, this.player.pos.z, this.flow);
       }
+      this.farFrame=(this.farFrame+1)%4;
       for (let i = this.zombies.length - 1; i >= 0; i--) {
         const z = this.zombies[i];
         // zumbis muito longe atualizam com menos frequência
         const far = Math.abs(z.pos.x - this.player.pos.x) + Math.abs(z.pos.z - this.player.pos.z) > 70 && !z.aggro;
-        if (far && ((i + Math.floor(this.time * 10)) % 4 !== 0)) continue;
-        if (z.update(far ? dt * 4 : dt)) { z.remove(); this.zombies.splice(i, 1); }
+        // Accumulate real elapsed time, not four consecutive bursts per tick.
+        z.pendingDt = (z.pendingDt || 0) + dt;
+        if (far && (z.nid & 3)!==this.farFrame && z.pendingDt < .09) continue;
+        const elapsed = z.pendingDt;
+        z.pendingDt = 0;
+        if (z.update(elapsed)) { z.remove(); this.zombies.splice(i, 1); }
       }
       for (const n of this.world.nests) if (n.mother) n.shieldOn = n.alive && this.motherShielded();
       this.updateProjectiles(dt);

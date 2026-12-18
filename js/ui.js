@@ -3,7 +3,8 @@ import { rankAt } from './expedition.js';
 //  INTERFACE — HUD da partida, minimapa, mochila, atributos
 // ============================================================
 import * as THREE from 'three';
-import { CLASSES, ATTRS, WEAPONS, RARITIES, SKILLS, SKILL_KEY_LABELS } from './data.js';
+import { CLASSES, ATTRS, WEAPONS, RARITIES, SKILL_KEY_LABELS } from './data.js';
+import { skillInfo } from './techniques.js';
 import { skillCooldown } from './skills.js';
 import { xpToNext, itemInfo, itemValue, deriveStats, countConsumable, saveProfile } from './rpg.js';
 import { el, fmtMoney, escapeHtml } from './util.js';
@@ -95,8 +96,9 @@ export class HUD {
         <div class="mm-legend"><i class="dot" style="background:#5fd35f"></i>base <i class="dot" style="background:#a040ff"></i>ninho <i class="dot" style="background:#ffd23f"></i>saque <i class="dot" style="background:#ff2a2a"></i>boss</div>
       </div>
       <div class="hud-bottom">
+        <span class="field-mode">${game.survival ? "Simulador" : "Arcade"} · ${game.mapDef.name}</span>
         <div class="slot weapon" id="s-wpn"><div class="s-ic" id="s-wic"></div><div class="s-txt" id="s-wtxt"></div><div class="s-key">LMB</div></div>
-        ${p.skills.slots.map((id, i) => { const S = id && SKILLS[id]; return `<div class="slot ${S ? '' : 'empty-slot'}" id="s-k${i}"><div class="s-ic">${S ? icon(S.icon) : ''}</div><div class="cd"></div><div class="cdt"></div><div class="s-key">${SKILL_KEY_LABELS[i]}</div>${S ? `<div class="rank">${'•'.repeat(p.skills.learned[id] || 1)}</div>` : ''}</div>`; }).join('')}
+        ${p.skills.slots.map((id, i) => { const S = id && skillInfo(id,game.survival); return `<div class="slot ${S ? '' : 'empty-slot'}" id="s-k${i}" title="${S ? S.name+' — '+S.desc : ''}"><div class="s-ic">${S ? icon(S.icon) : ''}</div><div class="cd"></div><div class="cdt"></div>${S ? '<small class="move-name">'+S.name.replace('Tempestade de Lâminas','Tempestade')+'</small>' : ''}<div class="s-key">${SKILL_KEY_LABELS[i]}</div>${S ? `<div class="rank">${'•'.repeat(p.skills.learned[id] || 1)}</div>` : ''}</div>`; }).join('')}
         <div class="slot" id="s-heavy"><div class="s-ic">${icon(p.cls === 'samurai' ? 'sismico' : 'chute')}</div><div class="cd"></div><div class="s-key">RMB</div></div>
         <div class="slot" id="s-dash"><div class="s-ic">${icon('esquiva')}</div><div class="cd"></div><div class="s-key">SHIFT</div></div>
         <div class="slot" id="s-1"><div class="s-ic">${icon('bandagem')}</div><div class="cnt" id="c-1"></div><div class="s-key">1</div></div>
@@ -115,8 +117,8 @@ export class HUD {
         LB + A/B/X/Y habilidades · View mochila · Menu pausa<br>
         ↑ bandagem · ↓ kit médico · ← comer · → beber</div>
         <div class="keyboard-guide"><b>Controles</b><br>
-        WASD mover · Mouse mirar · LMB atacar/combo · RMB ataque pesado<br>
-        Q F G V habilidades · Shift dash · Espaço pular · Shift+RMB ou botão do meio: mover até<br>
+        WASD mover · Mouse mirar · LMB ${game.survival?"golpe dirigido":"combo"} · RMB ataque pesado<br>
+        Q F G V habilidades · Shift ${game.survival?"passo rápido":"esquiva"} · Espaço pular · Shift+RMB ou botão do meio: mover até<br>
         R recarregar · X trocar arma (fogo ⇄ lâmina) · E saquear (segure)<br>
         1 bandagem · 2 kit médico · Tab mochila · Y trava câmera · Scroll zoom · M som · Esc pausa
         <div class="dim">${game.survival ? "Z furtivo · " : ""}H esconde esta ajuda</div></div>
@@ -125,7 +127,7 @@ export class HUD {
       <div class="prompt hidden" id="h-prompt"></div>
       <div class="banner hidden" id="h-banner"><div class="b-title"></div><div class="b-sub"></div></div>
       <div class="vignette" id="h-vig"></div>
-      <div class="safe-tag hidden" id="h-safe">${icon('fogueira')} ZONA SEGURA — regeneração acelerada</div>
+      <div class="safe-tag hidden" id="h-safe">${icon('fogueira')} ZONA SEGURA · Recuperando</div>
       <div class="modal hidden" id="m-inv"></div>
       <div class="modal hidden" id="m-pause">
         <div class="modal-box small">
@@ -159,7 +161,7 @@ export class HUD {
     this.bannerT = 0;
     this.slowT = 0;
     this.vig = 0;
-    if (localStorage.getItem('zonamorta.help') === 'off') this.els['h-help'].classList.add('hidden');
+    if (localStorage.getItem('zonamorta.help') !== 'on') this.els['h-help'].classList.add('hidden');
     this.$('m-pause').addEventListener('click', (e) => {
       const a = e.target.closest('[data-act]')?.dataset.act;
       if (a === 'resume') this.togglePause(false);
@@ -184,6 +186,11 @@ export class HUD {
       const labels = usingPad ? ['RT','LB+A','LB+B','LB+X','LB+Y','LT','B','↑','↓'] : this.keyboardLabels;
       this.slotLabels.forEach((el, i) => { el.textContent = labels[i]; });
       this.nextStatus = 0;
+    }
+    if (sim && p.action !== this.activeAction) {
+      this.activeAction=p.action;
+      for(const [i,id] of g.profile.skills.slots.entries())
+        this.$('s-k'+i).classList.toggle('performing',!!id && id===p.action?.id);
     }
     if (this.lastLoot !== count || (sim && this.nextStatus <= g.time)) {
       this.lastLoot = count;
@@ -238,7 +245,7 @@ export class HUD {
       html += `<span>${icon('boss')} ${escapeHtml(g.boss ? g.boss.name : g.mapDef.boss.name)} <b class="${g.bossDead ? 'ok' : ''}">${g.bossDead ? 'MORTO' : !g.boss || g.boss.state === 'dormant' ? 'adormecido' : 'ATIVO'}</b></span>`;
       if (sim && !g.bossAwake) html = '<span><b>' + sim.objective(count) + '</b></span><span>Ninhos ' + dead + '/' + nests.length + '</span>';
       if (g.cleared) html = `<span class="ok"><b>${icon('check')} ZONA LIMPA</b> — volte à base e extraia com o loot</span>`;
-      e['h-obj'].innerHTML = html;
+      if(html!==this.objectiveHtml){e['h-obj'].innerHTML=html;this.objectiveHtml=html;}
       e['h-kills'].textContent = g.run.kills;
       this.drawMinimap();
       this.renderParty();
@@ -376,6 +383,7 @@ export class HUD {
     renderAttributes(box.querySelector('#inv-attrs'), p, () => { g.player.refreshStats(); this.refreshXp(); this.refreshBag(); });
     box.querySelector('[data-act="close"]').onclick = () => this.toggleInventory(false);
     box.querySelectorAll('[data-eq]').forEach((b) => b.onclick = () => {
+      if(g.player.action)return this.toast('Aguarde o fim da ação.', 'dim');
       const i = g.bag.findIndex((x) => x.uid === b.dataset.eq);
       if (i < 0) return;
       const w = g.bag[i];
@@ -612,7 +620,7 @@ export class HUD {
     for (const z of g.zombies) {
       if (z.dead || z.inSight === false) continue;
       const special = z.rank !== 'normal';
-      if (!special && z.hp >= z.maxHp) continue;
+      if ((g.survival && z.rank!=='boss' && z.rank!=='miniboss') || (!special && z.hp>=z.maxHp)) continue;
       if (z.rank === 'boss' && z.state === 'dormant') continue;
       const s = this.project(z.pos.x, 2.15 * z.scale + 0.2, z.pos.z);
       if (!s || s[0] < -50 || s[0] > innerWidth + 50 || s[1] < -50 || s[1] > innerHeight + 50) continue;
@@ -648,7 +656,7 @@ export class HUD {
       ctx.fillStyle = '#e8c8ff';
       ctx.fillText(n.mother ? (n.shieldOn ? 'COLMEIA MÃE (PROTEGIDA)' : 'COLMEIA MÃE') : 'NINHO', s[0], s[1] - 4);
     }
-    for (const nb of g.effects.numbers) {
+    if (!g.survival) for (const nb of g.effects.numbers) {
       const s = this.project(nb.x + nb.ox, nb.y + nb.t * 1.6, nb.z);
       if (!s) continue;
       const a = 1 - nb.t / nb.life;

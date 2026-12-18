@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { ZOMBIE_TYPES, RANKS, WEAPONS, RARITIES } from './data.js';
 import { buildHumanoid } from './character.js';
+import { actionPose } from './techniques.js';
 import { humanGait, newGait, poseEquipment } from './anim.js';
 import { addXraySilhouette, markCharacterOrder } from './occlusion.js';
 import { Zombie } from './zombies.js';
@@ -77,7 +78,7 @@ class RemotePlayer {
   remoteSwing() {
     if (this.isGun) return;
     const a = this.facing, d = Math.hypot(this.pos.x - this.g.player.pos.x, this.pos.z - this.g.player.pos.z);
-    this.g.effects.slash(this.pos.x + Math.sin(a) * 0.3, this.pos.z + Math.cos(a) * 0.3, a, 2.2, 2.9, 0xe8f4ff);
+    if(!this.g.survival)this.g.effects.slash(this.pos.x + Math.sin(a) * 0.3, this.pos.z + Math.cos(a) * 0.3, a, 2.2, 2.9, 0xe8f4ff);
     if (d < 20) sfx.slash(false, this.wkey.split(':')[0], this.soundPan(d), 0.85 * (1 - d / 20));
   }
   remoteShot() {
@@ -121,6 +122,9 @@ class RemotePlayer {
       }
     }
     if (!this.dead) poseEquipment(rig, Math.sin(this.attackAnim * Math.PI), false, this.recoil);
+    const a=s?.action;
+    if(!this.dead && this.g.survival && a && a.wind>0 && a.duration>a.wind &&
+        a.t>=0 && a.t<a.duration && a.duration<5) actionPose(rig,a);
     rig.root.position.set(this.pos.x, s && s.ly ? s.ly : 0, this.pos.z);
     rig.root.rotation.y = s && s.spin ? this.g.time * 22 : this.facing;
   }
@@ -194,6 +198,7 @@ export class Coop {
   ownState() {
     const p = this.g.player, w = this.g.profile.equipped;
     return {
+      action:p.action && {pose:p.action.pose,id:p.action.id,wind:p.action.wind,duration:p.action.duration,t:p.action.t},
       k: 'p', quiet: !!p.quiet, x: r1(p.pos.x), z: r1(p.pos.z), f: Math.round(p.facing * 100) / 100, sp: r1(Math.hypot(p.vel.x, p.vel.z)),
       at: p.netAtk, sd: p.swingDir, sh: p.netShot, hp: Math.round(p.hp), mhp: p.stats.maxHp, lvl: this.g.profile.level,
       dead: p.dead ? 1 : 0, w: [w.base, w.rarity], spin: p.spinT > 0 ? 1 : 0, ly: r1((p.leapY || 0) + (p.y || 0)),
@@ -242,6 +247,15 @@ export class Coop {
     const g = this.g;
     switch (d.k) {
       case 'p': { const r = this.remotes.get(from); if (r) r.apply(d); break; }
+      case 'noise': {
+        const r=this.remotes.get(from);
+        if(this.isClient || !g.sounds || !r || r.dead || !Number.isFinite(d.radius) ||
+           !Number.isFinite(d.x) || !Number.isFinite(d.z) ||
+           Math.hypot(r.pos.x-d.x,r.pos.z-d.z)>13 || (r.nextNoise||0)>g.time) break;
+        r.nextNoise=g.time+.25;
+        g.sounds.emit(g,d,Math.min(44,Math.max(0,d.radius)));
+        break;
+      }
       case 'fx': {
         if (!FX_METHODS.includes(d.m)) break;
         this.replaying = true;

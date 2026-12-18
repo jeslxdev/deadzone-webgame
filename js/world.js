@@ -3,8 +3,9 @@
 //  Quarteirões, ruas, ruínas saqueáveis, ninhos de zumbi,
 //  zona segura, colisão e grade de navegação (flow field).
 // ============================================================
+import { cottage, streetWear, collisionIndex } from './district.js';
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CONTAINERS } from './data.js';
 import { mulberry32, rand, randi, pick, weighted, clamp } from './util.js';
 import { mat, box } from './character.js';
@@ -83,9 +84,14 @@ function m3(geo, material, x, y, z) {
 }
 const CAR_COLORS = [0x7a2a22, 0x2a3a5a, 0x8a8a80, 0x3a4a3a, 0x6a5a3a, 0x9a7a2a, 0x4a2a3a, 0x2a2a2a];
 // carro em blocos (carroceria, cabine de vidro, teto, rodas, faróis, para-choques)
-const wheelGeo = new THREE.BoxGeometry(0.3, 0.72, 0.72);
+const wheelGeo = new THREE.CylinderGeometry(.36,.36,.3,10).rotateZ(Math.PI/2);
 const carBodyGeo = new THREE.BoxGeometry(2.0, 0.62, 4.2);
-const carCabinGeo = new THREE.BoxGeometry(1.8, 0.52, 2.2);
+const carCabinGeo = new THREE.BoxGeometry(1.8, .52, 2.55);
+const cabin = carCabinGeo.attributes.position;
+for(let i=0;i<cabin.count;i++){
+  if(cabin.getY(i)>0)cabin.setXYZ(i,cabin.getX(i)*.94,cabin.getY(i),cabin.getZ(i)*.76-.06);
+}
+carCabinGeo.computeVertexNormals();
 const lightGeo = new THREE.BoxGeometry(0.34, 0.16, 0.06);
 // Uma geometria compartilhada por tipo para todos os relevos do recipiente.
 const fittings = new Map();
@@ -159,7 +165,7 @@ function containerMesh(type, r) {
       // faces da caixa: +x, -x (portas), +y (capô), -y, +z (frente com grade), -z (traseira com lanternas)
       g.add(m3(carBodyGeo, [side, side, col, M.bumper, pm(PIX.carFront(hex)), pm(PIX.carBack(hex))], 0, 0.7, 0));
       g.add(m3(carCabinGeo, M.glass, 0, 1.27, -0.25));
-      g.add(m3(box(1.86, 0.08, 2.26), col, 0, 1.57, -0.25)); // teto
+      g.add(m3(box(1.76, 0.08, 2.0), col, 0, 1.57, -0.31)); // teto
       for (const z of [2.12, -2.12]) g.add(m3(box(2.04, 0.22, 0.12), M.bumper, 0, 0.5, z)); // para-choques
       g.add(m3(lightGeo, M.light, -0.68, 0.82, 2.12));
       g.add(m3(lightGeo, M.light, 0.68, 0.82, 2.12));
@@ -201,7 +207,39 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
   const col = mapDef.colors;
 
   const facadeGeos = [], plainGeos = [], glowGeos = [], occluderGeos = [];
-  const fadeBuildings = [];
+  const fadeBuildings = [], homes = [];
+  const detail = mulberry32(seed ^ 0x6cec17);
+  const detailBox = (w,h,d,x,y,z,color,opts={}) =>
+    addPlain(w,h,d,x,y,z,color,{...opts,jitter:0});
+  function roof(x,z,w,d,h,burnt,v) {
+    const first=plainGeos.length;
+    const tiles=burnt?0x403833:[0x784331,0x50574f,0x4d525b,0x695346][v%4];
+    detailBox(w+.36,.15,d+.36,x,h,z,0x443e36);
+    const a=.39, length=(d/2+.21)/Math.cos(a), rise=Math.tan(a)*(d/2+.21);
+    for(const s of [-1,1]){
+      detailBox(w+.48,.16,length,x,h+.14+rise/2,z+s*(d/2+.21)/2,tiles,{rotX:s*a});
+      for(let i=1;i<7;i++)detailBox(w+.49,.055,.08,x,h+.226+rise*(1-i/7),
+        z+s*(d/2+.21)*i/7,darkerHex(tiles),{rotX:s*a});
+    }
+    const gable=new THREE.CylinderGeometry(d/2,d/2,w,3,1,false,Math.PI/2);
+    // Close both gables with a triangular prism.
+    gable.rotateZ(Math.PI/2);
+    const pos=gable.attributes.position;
+    for(let i=0;i<pos.count;i++){
+      const high=pos.getY(i)>d*.35;
+      pos.setY(i,high?rise:0);
+      pos.setZ(i,high ? 0 : Math.sign(pos.getZ(i))*d*.5);
+    }
+    gable.computeVertexNormals();
+    detailBox(0,0,0,x,h+.07,z,0x645b50,{geo:gable});
+    detailBox(w+.55,.16,.22,x,h+.2+rise,z,darkerHex(tiles));
+    detailBox(.62,1.81,.55,x-w*.31,h+1.14,z+.65,0x774c3b);
+    detailBox(.73,.12,.67,x-w*.31,h+2.05,z+.65,0x443c37);
+    plainBuilding(first);
+    const cover=fadeBuildings.at(-1);
+    cover.home={x,z,w,d};
+    return cover;
+  }
   const colliders = [];
   const containerSpecs = [];
   const fireSpots = [];
@@ -341,8 +379,8 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
     // carcaça queimada (só cenário + colisão)
     const burnt = 0x2a2522;
     const g1 = new THREE.BoxGeometry(2.0, 0.62, 4.2); colorize(g1, burnt, 0.3, r); g1.rotateY(rotY); g1.translate(x, 0.6, z); plainGeos.push(g1);
-    const g2 = new THREE.BoxGeometry(1.8, 0.5, 2.0); colorize(g2, 0x1a1816, 0.2, r); g2.translate(0, 0, -0.2); g2.rotateY(rotY); g2.translate(x, 1.15, z); plainGeos.push(g2);
-    for (const [wx, wz] of [[-0.92, 1.3], [0.92, 1.3], [-0.92, -1.3], [0.92, -1.3]]) { const wg = new THREE.BoxGeometry(0.28, 0.6, 0.6); colorize(wg, 0x121110, 0.2, r); wg.translate(wx, 0.3, wz); wg.rotateY(rotY); wg.translate(x, 0, z); plainGeos.push(wg); }
+    const g2 = carCabinGeo.clone(); colorize(g2, 0x1a1816, 0.2, r); g2.translate(0, 0, -0.2); g2.rotateY(rotY); g2.translate(x, 1.15, z); plainGeos.push(g2);
+    for (const [wx, wz] of [[-0.92, 1.3], [0.92, 1.3], [-0.92, -1.3], [0.92, -1.3]]) { const wg = new THREE.CylinderGeometry(.3,.3,.28,9).rotateZ(Math.PI/2); colorize(wg, 0x121110, 0.2, r); wg.translate(wx, 0.3, wz); wg.rotateY(rotY); wg.translate(x, 0, z); plainGeos.push(wg); }
     const along = Math.abs(Math.sin(rotY)) > 0.7;
     const hw = along ? 2.1 : 1, hd = along ? 1 : 2.1;
     addCollider(x - hw, z - hd, x + hw, z + hd, 1.4);
@@ -353,6 +391,16 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
     for (let i = 0; i < 3; i++) {
       const bl = rand(1, 1.8, r);
       addPlain(0.16, bl, 0.16, x, h * rand(0.6, 0.95, r), z, 0x3a2e22, { rotZ: rand(-1, 1, r), rotY: rand(0, 6, r) });
+    }
+    // Sparse, uneven crowns leave the ground visible under the branches.
+    for (let i=0;i<5;i++) {
+      const a=i*2.4, spread=i===4?0:1.04;
+      const crown=new THREE.IcosahedronGeometry(1,0);
+      const geo=mergeVertices(crown);
+      crown.dispose();
+      geo.scale(1.26,.78+detail()*.48,1.24);
+      detailBox(0,0,0,x+spread*Math.cos(a),h+(i===4 ? .58:-.42)+detail()*.45,
+        z+spread*Math.sin(a),[0x485433,0x626638,0x495730,0x394931,0x758046][i],{geo,rotY:a});
     }
     addCollider(x - 0.35, z - 0.35, x + 0.35, z + 0.35, h);
   }
@@ -402,6 +450,13 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
           const sw = w * 0.82, awc = pick([0x8a1e1e, 0x1e4a8a, 0x2a6a3a, 0xa86a1a, 0x5a2a6a], r);
           addPlain(sw, 2.3, 0.08, cx, 1.15, fz, 0x0e1216, { jitter: 0 }); // vitrine escura
           for (let q = -2; q <= 2; q++) addPlain(0.1, 2.3, 0.12, cx + (q * sw) / 4.6, 1.15, fz + sgn * 0.02, 0x3a3a3a, { jitter: 0 }); // caixilhos
+          for(const s of [-1,1]) {
+            detailBox(sw*.32,.19,.085,cx+s*sw*.275,1.38,fz+sgn*.117,0x846349,{rotZ:s*.2});
+            detailBox(sw*.3,.16,.09,cx+s*sw*.27,1.05,fz+sgn*.12,0x59463a,{rotZ:-s*.2});
+            detailBox(.07,2.32,.1,cx+s*.7,1.16,fz+sgn*.11,0x878173);
+          }
+          detailBox(.06,.44,.13,cx+.53,1.12,fz+sgn*.14,0xbeb8a7);
+          for(let k=0;k<12;k++)detailBox(sw/12,.16,.1,cx-sw/2+(k+.5)*sw/12,2.53,fz+sgn*1.01,k%2?awc:0xbfb194);
           addPlain(sw, 0.08, 1.1, cx, 2.75, fz + sgn * 0.5, awc, { rotX: sgn * 0.28, jitter: 0.1 }); // toldo
           addPlain(sw * 0.6, 0.55, 0.06, cx, 3.35, fz + sgn * 0.03, pick([0xd8c8a0, 0x2a2a2a, 0xa82a2a], r), { glow: r() < 0.15, jitter: 0.05 }); // letreiro
         }
@@ -478,40 +533,41 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
       for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) {
         const lx = x0 + i * 13, lz = z0 + j * 13;
         const cx = lx + 6.5, cz = lz + 5.8;
-        const w = rand(6.2, 7.5, r), d = rand(5.5, 6.5, r), h = 3.2;
+        const w = rand(6.2, 7.1, r), d = rand(5.5, 6.5, r);
         const burnt = r() < 0.3;
-        const house = plainGeos.length;
-        const wall = burnt ? 0x2e2a26 : pick(col.building, r);
-        addPlain(w, h, d, cx, h / 2, cz, wall, { collide: true });
-        // janelas e porta
-        const front = j === 0 ? -1 : 1;
-        // Degrau e cobertura da entrada ficam dentro do terreno da casa.
-        const doorZ = cz+front*(d/2+0.45);
-        addPlain(1.8,0.18,0.85,cx,0.09,doorZ,0x858075,{collide:true});
-        addPlain(2.0,0.12,1.0,cx,2.65,doorZ,0x575347);
-        for(const side of [-1,1]){
-          addPlain(0.08,2.55,0.08,cx+side*0.9,1.28,doorZ+front*0.35,0x676353);
-          addPlain(0.12,0.9,0.06,cx+side*(w/4+0.4)-0.66,1.8,cz+front*(d/2+0.08),0x6a7159);
-          addPlain(1.45,0.09,0.18,cx+side*(w/4+0.4),1.30,cz+front*(d/2+0.09),0xa59b85);
-        }
-        addPlain(1.1, 2, 0.08, cx, 1, cz + front * (d / 2 + 0.02), 0x3a2414, { jitter: 0 });
-        addPlain(1.2, 0.9, 0.08, cx - w / 4 - 0.4, 1.8, cz + front * (d / 2 + 0.02), 0x101418, { jitter: 0 });
-        addPlain(1.2, 0.9, 0.08, cx + w / 4 + 0.4, 1.8, cz + front * (d / 2 + 0.02), 0x101418, { jitter: 0 });
-        if (!burnt) {
-          const m = Math.max(w, d);
-          const g = new THREE.ConeGeometry(0.7071 * m * 1.08, 2, 4);
-          g.rotateY(Math.PI / 4); g.scale(w / m, 1, d / m);
-          colorize(g, pick([0x7a2e22, 0x5a3a2a, 0x3a3a3e, 0x6a4a2a], r), 0.1, r);
-          g.translate(cx, h + 1, cz);
-          plainGeos.push(g);
-        } else rubble(cx, cz + front * (d / 2 + 1), 5, 2, 0x222020);
-        plainBuilding(house);
+        const wall = burnt ? 0x52453e : pick(col.building,r), front = j === 0 ? -1 : 1;
+        const home={x:cx,z:cz,w,d,front,burnt,color:wall,variant:homes.length};
+        homes.push(home);
+        const panels=[];
+        const cutaway=draw=>{
+          const first=plainGeos.length;
+          draw();
+          panels.push(...plainGeos.splice(first));
+        };
+        const cover=cottage({...home,box:detailBox,collider:addCollider,roof,cutaway});
+        fadeBuildings.push({plain:true,geometry:mergeParts(panels),facade:home});
+        addContainer(burnt?'caixa':'armario',cx-w/2+1,cz+front*(d/2-.91),front>0?Math.PI:0);
         // cerca baixa
         const fz = front < 0 ? lz + 0.4 : lz + 12.6;
-        wallRun(lx + 0.4, fz, lx + 12.6, fz, 0.9, 0.12, 0xd8d0c0, [[5, 8]], false);
-        addContainer(r() < 0.5 ? 'carro' : 'lixeira', lx + (r() < 0.5 ? 2 : 11), cz + front * (d / 2 + 2.6), r() < 0.5 ? 0 : Math.PI / 2);
+        const auto=r()<.5, left=r()<.5;
+        const parking=cx+(left?-4.7:4.7);
+        const ends=auto?(left?[[3.72,5],[8,12.6]]:[[.4,5],[8,9.28]]):[[.4,5],[8,12.6]];
+        for(const [a,b] of ends) {
+          const wood=burnt?0x4e4740:0x91866b;
+          addCollider(lx+a,fz-.065,lx+b,fz+.065,.9);
+          for(const y of [.28,.68])detailBox(b-a,.09,.09,lx+(a+b)/2,y,fz,0x554934);
+          const n=Math.ceil((b-a)/.29);
+          for(let k=0;k<n;k++) {
+            const h=.8+detail()*.2;
+            detailBox(.206,h,.055,lx+a+(k+.5)*(b-a)/n,h/2,fz+front*.065,k%4?wood:darkerHex(wood));
+          }
+        }
+        if(auto){
+          home.drive=parking;
+          addContainer('carro',parking,cz+front*3.17,front>0?0:Math.PI);
+        } else addContainer('lixeira',parking,cz+front*3.64,0);
         if (r() < 0.6) addContainer(burnt ? 'cofre' : 'caixa', cx + rand(-w / 2, w / 2, r), cz - front * (d / 2 + 1.2));
-        if (burnt && r() < 0.5) fireSpots.push({ x: cx, z: cz, y: h + 0.5 });
+        if (burnt && r() < 0.5) fireSpots.push({ x: cx, z: cz, y: 3.19+Math.tan(.39)*(d/2+.21),cover });
       }
     },
     containers(x0, z0) {
@@ -554,6 +610,12 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
         addPlain(4.2,0.35,0.8,cx+side*7.6,0.175,cz+6.7,0x777269,{collide:true});
         for(let post=0;post<2;post++)addPlain(0.16,0.95,0.16,cx+side*(6.4+post*2.2),0.65,cz+7.03,0xd1ac47,{collide:true});
       }
+      // Wheel chocks and warning stripes at the loading door.
+      for(const side of [-1,1]){
+        for(let j=0;j<5;j++)detailBox(.3,.22,.05,cx+side*3.16,.47+j*.51,cz+6.83,0xd8ac46,{rotZ:side*.25});
+        detailBox(1.66,.15,.88,cx+side*2.55,4.79,cz+6.92,0x46504d);
+        detailBox(1.29,.08,.2,cx+side*2.55,4.67,cz+7.16,0xcfc298);
+      }
       warehouse.parts.push(...plainGeos.splice(doors));
       for (let i = 0; i < 4; i++) addContainer(r() < 0.7 ? 'caixa' : 'militar', x0 + 3 + i * 6.5, z0 + B - 2.2);
     },
@@ -569,6 +631,14 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
       }
       addPlain(0.1,4.6,0.1,cx+2.8,5.6,cz-2.5,0x505956);
       addPlain(2.2,0.08,0.08,cx+2.8,7.3,cz-2.5,0x858a7f);
+      // Hinged steel hatch and blast shutters, distinct from a walkable opening.
+      detailBox(1.5,2.08,.12,cx,1.04,cz+4.06,0x383f3d);
+      for(const s of [-1,1]) {
+        detailBox(.06,1.98,.11,cx+s*.65,1.02,cz+4.14,0x77796d);
+        for(let j=0;j<5;j++)detailBox(.07,.33,.1,cx+s*(1.1+j*.64),2.2,cz+4.1,0x5d6556);
+      }
+      for(let j=0;j<4;j++)detailBox(.77,.055,.11,cx,1.69-j*.11,cz+4.15,0x171b19);
+      detailBox(.3,.06,.13,cx+.34,.96,cz+4.18,0xbc9d4f);
       plainBuilding(bunker);
       sandbags(x0 + 2, z0 + 3, x0 + 10, z0 + 3);
       sandbags(x0 + B - 2, z0 + 14, x0 + B - 2, z0 + B - 2);
@@ -625,6 +695,9 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
     nestBlocks.push(best);
   }
   for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) if (!types[i][j]) types[i][j] = weighted(weightsByTheme[theme], r);
+
+  // A residential street within walking distance of the exit.
+  if (theme==='suburb' || (theme==='city' && mapDef.survival)) types[1][0]='houses';
 
   // ----- zona segura (acampamento) -----
   const sb = blockOrigin(0, 0);
@@ -1074,6 +1147,26 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
       g.fillStyle = Math.random() < 0.6 ? 'rgba(90,10,10,0.45)' : 'rgba(10,8,6,0.5)';
       g.beginPath(); g.ellipse(x, y, rr, rr * (0.4 + Math.random() * 0.6), Math.random() * 3, 0, Math.PI * 2); g.fill();
     }
+    const wear=mulberry32(seed ^ 77321);
+    for(let i=0;i<N;i++)for(let j=0;j<N;j++){
+      const {x0,z0}=blockOrigin(i,j);
+      g.save();g.translate(X(x0),X(z0));g.scale(ppu,ppu);
+      streetWear(g,B,types[i][j],theme,wear);
+      g.restore();
+    }
+    for(const {x,z,d,front,drive} of homes){
+      if(drive!==undefined){
+        g.fillStyle='#736c5e';
+        g.fillRect(X(drive-1.33),X(z+(front<0?-5.72:.66)),2.66*ppu,5.3*ppu);
+        g.fillStyle='#443f3666';
+        for(const s of [-1,1])g.fillRect(X(drive+s*.8),X(z+(front<0?-5.72:1.16)),.22*ppu,4.44*ppu);
+      }
+      g.save();g.translate(X(x),X(z));g.scale(ppu,ppu*front);
+      for(let k=d/2;k<6.8;k+=.74){
+        g.fillStyle=wear()<.45?'#7d7867':'#8c8773';g.fillRect(-.74,k,1.48,.7);
+      }
+      g.restore();
+    }
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = 8;
@@ -1115,9 +1208,17 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
   const glowMat = new THREE.MeshBasicMaterial({ vertexColors: true });
   const addMerged = (geos, material, shadow = true) => {
     if (!geos.length) return;
-    // em lotes para evitar buffers gigantes
-    for (let i = 0; i < geos.length; i += 400) {
-      const merged = mergeGeometries(geos.slice(i, i + 400), false);
+    // Spatial batches allow frustum and shadow culling across distant blocks.
+    const cells = new Map();
+    for (const geo of geos) {
+      geo.computeBoundingBox();
+      const {min,max}=geo.boundingBox;
+      const key=Math.floor((min.x+max.x+2*half)/(2*P)) + 100*Math.floor((min.z+max.z+2*half)/(2*P));
+      if (!cells.has(key)) cells.set(key,[]);
+      cells.get(key).push(geo);
+    }
+    for (const parts of cells.values()) {
+      const merged = mergeGeometries(parts,false);
       const m = new THREE.Mesh(merged, material);
       m.castShadow = shadow; m.receiveShadow = true;
       group.add(m);
@@ -1168,7 +1269,7 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
     const sp = new THREE.Mesh(sparkleGeo, sparkleMat);
     sp.position.set(s.x, h + 0.6, s.z);
     group.add(sp);
-    containers.push({ ...s, mesh: g, sparkle: sp, looted: false, h, radius: Math.max(hw, hd) + 1.3, def: CONTAINERS[s.type] });
+    containers.push({ ...s, collider:colliders.at(-1), mesh: g, sparkle: sp, looted: false, h, radius: Math.max(hw, hd) + 1.3, def: CONTAINERS[s.type] });
   }
 
   function addTreasure(x, z) {
@@ -1222,6 +1323,7 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
     const fx = f.camp ? makeFirePit(1.1) : makeFlames(3, 0.62);
     fx.group.position.set(f.x, f.camp ? 0 : f.y - 0.12, f.z);
     group.add(fx.group);
+    if(f.cover)f.cover.flame=fx.group;
     const item = { ...f, flame: fx, light: null, ph: Math.random() * 10 };
     if (lit.includes(f)) {
       const L = new THREE.PointLight(0xff8a3a, f.camp ? 26 : 16, f.camp ? 16 : 12, 1.6);
@@ -1236,6 +1338,7 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
   group.add(motherLight);
 
   // ----- grade de navegação -----
+  const nearby = collisionIndex(colliders,half);
   const GW = Math.ceil(S / CELL);
   const blocked = new Uint8Array(GW * GW);
   const inflate = 0.5;
@@ -1335,8 +1438,7 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
   // baixos que os pés não bloqueiam (o jogador passa por cima ou está sobre eles).
   function collide(pos, rad, feetY = 0) {
     for (let iter = 0; iter < 2; iter++) {
-      for (let k = 0; k < colliders.length; k++) {
-        const b = colliders[k];
+      for (const b of nearby(pos.x,pos.z,rad)) {
         if (b.h <= feetY + 0.02) continue;
         if (pos.x + rad < b.minX || pos.x - rad > b.maxX || pos.z + rad < b.minZ || pos.z - rad > b.maxZ) continue;
         const cx = clamp(pos.x, b.minX, b.maxX), cz = clamp(pos.z, b.minZ, b.maxZ);
@@ -1358,8 +1460,7 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
   function supportHeight(x, z, rad, feetY) {
     const r = rad;
     let top = 0;
-    for (let k = 0; k < colliders.length; k++) {
-      const b = colliders[k];
+    for (const b of nearby(x,z,rad)) {
       if (b.h > feetY + 0.06 || b.h <= top) continue;
       const dx=x-clamp(x,b.minX,b.maxX), dz=z-clamp(z,b.minZ,b.maxZ);
       if(dx*dx+dz*dz >= r*r) continue;
@@ -1367,9 +1468,25 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
     }
     return top;
   }
+  // Sweep a segment against thin walls too. The target container's own box
+  // can be ignored for interaction, but a wall between it and the player cannot.
+  function clearPath(p,q,y=1,stop=0,ignore=null) {
+    const dx=q.x-p.x,dz=q.z-p.z;
+    const distance=Math.hypot(dx,dz);
+    if(distance<=stop)return true;
+    const ix=1/(dx||1e-10),iz=1/(dz||1e-10);
+    const end=1-stop/distance;
+    for(const b of nearby((p.x+q.x)*.5,(p.z+q.z)*.5,distance*.5)){
+      if(b===ignore||b.h<=y)continue;
+      const x0=(b.minX-p.x)*ix,x1=(b.maxX-p.x)*ix;
+      const z0=(b.minZ-p.z)*iz,z1=(b.maxZ-p.z)*iz;
+      if(Math.max(0,Math.min(x0,x1),Math.min(z0,z1)) <
+         Math.min(end,Math.max(x0,x1),Math.max(z0,z1)))return false;
+    }
+    return true;
+  }
   function pointBlocked(x, z, y = 1) {
-    for (let k = 0; k < colliders.length; k++) {
-      const b = colliders[k];
+    for (const b of nearby(x,z)) {
       if (x > b.minX && x < b.maxX && z > b.minZ && z < b.maxZ && y < b.h) return true;
     }
     return false;
@@ -1399,20 +1516,27 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
       sample.length = ray.direction.length();
       ray.direction.normalize();
     }
+    const sampleReach=rays[0].length+4;
     for (const b of fadeBuildings) {
-      const blocked = !firstPerson && (b.bounds.containsPoint(rays[1].ray.origin) ||
-        rays.some(({ ray, length }) => ray.intersectBox(b.bounds, hit) && hit.distanceTo(ray.origin) < length));
-      b.targetOpacity = blocked ? 0.06 : 1;
+      if (b.mesh.material.opacity===1 && b.bounds.distanceToPoint(playerPos)>sampleReach) continue;
+      const home = b.home || b.facade;
+      const inside = home && Math.abs(playerPos.x-home.x)<home.w/2+.55 && Math.abs(playerPos.z-home.z)<home.d/2+.55;
+      const blocked = !firstPerson && (inside || (!b.facade && (b.bounds.containsPoint(rays[1].ray.origin) ||
+        rays.some(({ ray, length }) => ray.intersectBox(b.bounds, hit) && hit.distanceTo(ray.origin) < length))));
+      b.targetOpacity = blocked ? (home ? 0 : .045) : 1;
       const m = b.mesh.material;
       m.opacity = firstPerson ? 1 : THREE.MathUtils.damp(m.opacity, b.targetOpacity, blocked ? 22 : 10, dt);
+      if (blocked) m.opacity=Math.min(m.opacity,home ? .12 : .085);
       m.depthWrite = m.opacity > 0.94;
+      b.mesh.visible=m.opacity>.015;
+      if(b.flame)b.flame.visible=m.opacity>.7;
       if (b.trim) {
         b.trim.material.opacity = m.opacity;
         b.trim.material.depthWrite = m.depthWrite;
       }
     }
   }
-  function update(dt) {
+  function update(dt,playerPos=safe) {
     time += dt;
     for (const f of fires) {
       const fl = 0.8 + Math.sin(time * 13 + f.ph) * 0.12 + Math.sin(time * 27 + f.ph * 2) * 0.08;
@@ -1428,7 +1552,14 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
       if (n.shield) { n.shield.visible = n.shieldOn; n.shield.rotation.y += dt * 0.3; n.shield.material.opacity = 0.14 + Math.sin(time * 3) * 0.05; }
     }
     motherLight.intensity = mother.alive ? 26 + Math.sin(time * 2) * 8 : 0;
-    for (const c of containers) if (!c.looted) { c.sparkle.rotation.y += dt * 2; c.sparkle.position.y = c.h + 0.6 + Math.sin(time * 3 + c.x) * 0.12; }
+    for (const c of containers) if (!c.looted) {
+      if (mapDef.survival) {
+        const d=(c.x-playerPos.x)**2+(c.z-playerPos.z)**2;
+        c.sparkle.visible=d<10 && clearPath(playerPos,c,1.25,0,c.collider);
+        if (!c.sparkle.visible) continue;
+        c.sparkle.scale.setScalar(.55);
+      }
+      c.sparkle.rotation.y += dt * 2; c.sparkle.position.y = c.h + 0.6 + Math.sin(time * 3 + c.x) * 0.12; }
   }
 
   function dispose() {
@@ -1450,14 +1581,16 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
   const boxShared = (g) => g.type === 'BoxGeometry' && g.parameters && !g.attributes.color;
 
   return {
-    seed, size: S, half, group, colliders, containers, nests: nestObjs, mother, safe, extraction,
+    seed, size: S, half, group, homes, colliders, containers, nests: nestObjs, mother, safe, extraction,
     types, N, P, ROAD, blockOrigin, GW, CELL, blocked,
-    computeField, flowDir, hasLOS, isBlocked, randomWalkable, walkableNear, collide, supportHeight, pointBlocked,
+    computeField, flowDir, hasLOS, clearPath, isBlocked, randomWalkable, walkableNear, collide, supportHeight, pointBlocked,
     newField: () => new Uint16Array(GW * GW), cellOf,
     // Cobertura gradual junto às fachadas e sob estruturas abertas.
     shelterAt(pos) {
+      for (const h of homes) if (Math.abs(pos.x-h.x)<h.w/2 && Math.abs(pos.z-h.z)<h.d/2) return .8;
       let nearest = 3;
-      for (const { bounds: { min, max } } of fadeBuildings) {
+      for (const { home, facade, bounds: { min, max } } of fadeBuildings) {
+        if(home || facade) continue;
         if (max.y < pos.y + 2.5) continue;
         const dx = Math.max(min.x - pos.x, pos.x - max.x, 0);
         const dz = Math.max(min.z - pos.z, pos.z - max.z, 0);

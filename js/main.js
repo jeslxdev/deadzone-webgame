@@ -179,7 +179,7 @@ function frame(t) {
   quality.tick(raw);
   const dt = Math.min(0.05, raw);
   last = t;
-  fpsAcc += dt; fpsN++;
+  fpsAcc += raw; fpsN++;
   if (fpsAcc > 1) { app.fps = Math.round(fpsN / fpsAcc); fpsAcc = 0; fpsN = 0; }
   if (app.screen) {
     try { updateController(app, dt); app.screen.update(dt); app.screen.render(); }

@@ -5,21 +5,24 @@ RPG de sobrevivência zumbi com loot, jogado no navegador. Câmera de cima, incl
 ## Como rodar
 
 ```powershell
-node server.js
+npm ci
+npm start
 ```
 
-Depois abra http://localhost:5173. Precisa de internet porque o Three.js e as fontes vêm de CDN.
-Também funciona em qualquer servidor estático, como o Laragon: basta copiar a pasta para `www`.
+Abra http://localhost:5173. O servidor entrega o Three.js instalado pelo npm. Para jogar sem acesso à internet depois da instalação, defina `$env:DEADZONE_LOCAL_FONTS="1"` no PowerShell antes de iniciar. Nesse caso, a interface usa fontes do sistema.
+Na hospedagem estática, o navegador ainda precisa de acesso à CDN do Three.js.
 
 ## Modos de expedição
 
 Em **Mapas**, escolha Arcade ou Simulador antes de explorar. Em grupo, o anfitrião define o modo. Os dois compartilham o personagem, os níveis e as zonas liberadas.
 
-- **Arcade** mantém os combos, a esquiva e os saltos do combate rápido. São 6 × 6 quadras por zona e 7 × 7 na Base Militar.
-- **Simulador** usa 8 × 8 quadras e 9 × 9 na Base Militar. Procure cinco locais e sobreviva até as 06h. Um dia completo dura dez minutos de simulação. A extração continua disponível antes do amanhecer.
+- **Arcade** combina ataques rápidos, finalizador giratório, esquiva e saltos. O Samurai usa Investida e Tempestade. São 6 × 6 quadras por zona e 7 × 7 na Base Militar.
+- **Simulador** usa habilidades com preparação, alcance e recuperação. O Samurai usa Estocada e Abrir espaço. Use **Z** para se mover furtivamente e **Shift** para dar um passo curto sem invulnerabilidade. O mapa tem 8 × 8 quadras e 9 × 9 na Base Militar. Procure cinco locais e sobreviva até as 06h. Um dia completo dura dez minutos de simulação. A extração continua disponível antes do amanhecer.
 - **3** consome uma ração e **4** bebe água. Você também pode usar os botões no painel. Caixas e caçambas dão comida, carros e armários dão água, e os demais recipientes dão ambos. Cada reserva comporta seis unidades e vale só para a expedição.
 - Fome ou sede em 100 causam perda de vida. A mochila cheia acelera o cansaço. Com fadiga a partir de 90, pare para recuperar a esquiva. O descanso é mais rápido na base.
 - Nos dois modos, o conteúdo depende do recipiente. Cada cinco saques rendem 18 XP extras. A velocidade de busca aumenta 10% por grau até o quarto grau, reiniciando na próxima expedição.
+
+Nas casas exploráveis do Subúrbio, o telhado se oculta ao entrar. Móveis limitam a passagem e paredes impedem saques à distância. No Simulador, teste também as casas do Centro e use as paredes como proteção.
 
 Em visão superior, prédios entre a câmera e o personagem ficam com 6% de opacidade. A visão em primeira pessoa mantém as estruturas opacas.
 

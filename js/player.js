@@ -11,7 +11,8 @@ import { sfx } from './audio.js';
 import { humanGait, newGait, poseEquipment } from './anim.js';
 import { addXraySilhouette, markCharacterOrder } from './occlusion.js';
 import { SKILLS, SKILL_KEYS } from './data.js';
-import { castSkill, skillCooldown, areaHit } from './skills.js';
+import { beginAction, advanceAction, actionPose } from './techniques.js';
+import { resolveAction, castSkill, skillCooldown, areaHit } from './skills.js';
 import { icon } from './icons.js';
 import { itemInfo } from './rpg.js';
 const itemName = (w) => itemInfo(w).name;
@@ -33,6 +34,7 @@ export class Player {
     game.scene.add(this.rig.root);
     this.pos = new THREE.Vector3();
     this.vel = new THREE.Vector3();
+    this.stride = new THREE.Vector2();
     this._prev = new THREE.Vector3();
     this.radius = 0.45;
     this.facing = 0;
@@ -70,6 +72,7 @@ export class Player {
   }
 
   equip(w, refill = true) {
+    if(this.profile.equipped?.uid!==w.uid)this.action=null;
     this.profile.equipped = w;
     this.w = weaponStats(w);
     this.rig.setWeapon(w);
@@ -85,6 +88,7 @@ export class Player {
     if (this.dead || this.invuln > 0 || this.game.ended) return;
     amount *= 1 - this.stats.armor;
     this.hp -= amount;
+    if(this.action && ['rest','place','aim'].includes(this.action.pose)) this.action=null;
     this.lastHurt = this.game.time;
     this.rig.setFlash(0.8);
     this.hurtFlash = 0.15;
@@ -128,7 +132,7 @@ export class Player {
     const { dmg, crit } = this.damageRoll(base, melee, opts.raw);
     const dealt = z.takeDamage(dmg, { ...opts, melee, crit, heavy: opts.heavy || crit });
     const ls = (melee ? this.stats.lifesteal : 0) + (this.furiaT > 0 ? 0.06 : 0);
-    if (ls && dealt) this.heal(dealt * ls);
+    if (!this.game.survival && ls && dealt) this.heal(dealt * ls);
     this.game.addCombo();
     return dealt;
   }
@@ -141,7 +145,12 @@ export class Player {
     if (!id || (this.cds[id] || 0) > 0) return;
     const rank = this.rankOf(id);
     if (!rank) return;
-    castSkill(this, id, rank, aim, aimAng);
+    if (this.game.survival) {
+      if(!beginAction(this,id,rank,aimAng,aim)) return;
+    } else if(castSkill(this,id,rank,aim,aimAng)===false){
+      this.game.hud.toast('Equipe uma arma de fogo [X]','warn');
+      return;
+    }
     this.cds[id] = skillCooldown(id, rank);
   }
 
@@ -198,21 +207,36 @@ export class Player {
       const fwd = -mz, side = mx;
       mx = fwd * fx + side * rx; mz = fwd * fz + side * rz;
     }
+    if(g.survival){
+      // Short acceleration with quicker braking. Preserve analog stick magnitude.
+      const response=1-Math.exp(-dt*(mx||mz?14:24));
+      this.stride.x+=(mx-this.stride.x)*response;
+      this.stride.y+=(mz-this.stride.y)*response;
+      if(this.stride.lengthSq()<.0004 || g.channel) this.stride.set(0,0);
+      mx=this.stride.x;mz=this.stride.y;
+    }
     if (g.channel) { mx = 0; mz = 0; }
 
     let speed = this.stats.speed * (this.spinT > 0 ? 0.85 : 1) * (this.isGun && input.mouseDown(0) ? 0.85 : 1) * (this.adrenT > 0 ? 1.3 : 1) * (this.flurry || this.heavy ? 0.3 : 1);
     if (g.survival) {
       if (input.pressed('KeyZ') && !g.uiBlocking) this.sneaking = !this.sneaking;
-      this.quiet = !!this.sneaking && !this.airborne && this.dashT <= 0 && this.atkCd <= 0 && this.heavyCd <= 0;
+      this.quiet = !this.action && !!this.sneaking && !this.airborne && this.dashT <= 0 && this.atkCd <= 0 && this.heavyCd <= 0;
       if (this.quiet) speed *= 0.56;
-      g.survival.moving = !!(mx || mz || this.dashT > 0);
-      speed *= g.survival.pace;
+      g.survival.moving = !!(mx || mz || this.dashT > 0 || (this.action && this.action.pose!=='rest'));
+      speed *= g.survival.pace * .74;
+      if(this.action) {
+        const a=this.action;
+        speed *= a.pose==='place'||a.pose==='rest'?0:.23;
+        if(a.id==='investida' && a.t<a.wind) {
+          mx=Math.sin(a.angle);mz=Math.cos(a.angle);speed=.8/a.wind;
+        }
+      }
     }
     if (this.dashT > 0) {
       this.dashT -= dt;
       mx = this.dashDir[0]; mz = this.dashDir[1];
-      speed = this.stats.speed * 3.4;
-      if (Math.random() < 0.6) g.effects.particles(this.pos.x, 0.4, this.pos.z, 1, 0xcfcfcf, 1, 0.3, 1.2, 0);
+      speed = this.stats.speed * (g.survival ? 1.42 : 3.4);
+      if (!g.survival && Math.random() < 0.6) g.effects.particles(this.pos.x, 0.4, this.pos.z, 1, 0xcfcfcf, 1, 0.3, 1.2, 0);
     }
     if (this.lunge) {
       this.lunge.t -= dt;
@@ -255,26 +279,32 @@ export class Player {
     // Ações
     const shiftTap = input.pressed('ShiftLeft') || input.pressed('ShiftRight');
     const shiftMoveClick = input.clicked(1) || input.clicked(2);
-    if (shiftTap && (!g.survival || g.survival.fatigue < 90) && !shiftMoveClick && this.dashCd <= 0 && !g.channel) {
+    if (shiftTap && !this.action && (!g.survival || g.survival.fatigue < 90) && !shiftMoveClick && this.dashCd <= 0 && !g.channel) {
       if (g.survival) g.survival.fatigue = Math.min(100, g.survival.fatigue + 9);
-      this.dashT = 0.17; this.dashCd = this.stats.dashCd; this.invuln = 0.28;
+      this.dashT = g.survival ? .19 : .17;
+      this.dashCd = this.stats.dashCd;
+      if(!g.survival) this.invuln = .28;
       this.dashDir = (mx || mz) ? [mx, mz] : [Math.sin(aimAng), Math.cos(aimAng)];
       this.lastDash = g.time;
-      sfx.dash();
+      if (g.survival) sfx.step(1,g.mapDef.theme); else sfx.dash();
     }
-    if (input.pressed('Space') && this.jumps < (g.survival ? 1 : 3) && !this.leap && !this.plunge && !g.channel) {
+    if (input.pressed('Space') && !this.action && this.jumps < (g.survival ? 1 : 3) && !this.leap && !this.plunge && !g.channel) {
       this.jumps++;
-      this.vy = JUMP_V; this.airborne = true; this.airT = 0;
+      this.vy = g.survival ? 7.45 : JUMP_V; this.airborne = true; this.airT = 0;
       sfx.jump();
     }
-    if (input.pressed('KeyX') && !g.channel) this.swapWeapons();
-    if (input.pressed('KeyR') && this.isGun && this.ammo < this.w.mag && this.reloadT <= 0) this.startReload();
+    if (input.pressed('KeyX') && !this.action && !g.channel) this.swapWeapons();
+    if (input.pressed('KeyR') && !this.action && this.isGun && this.ammo < this.w.mag && this.reloadT <= 0) this.startReload();
     if (input.pressed('Digit1')) this.useConsumable('bandagem');
     if (input.pressed('Digit2')) this.useConsumable('medkit');
-    if (!g.channel && !this.leap) SKILL_KEYS.forEach((k, i) => { if (input.pressed(k)) this.useSkill(i, aim, aimAng); });
+    if (g.survival) advanceAction(this,dt,resolveAction);
+    if (!g.channel && !this.leap && !g.uiBlocking) SKILL_KEYS.forEach((k, i) => { if (input.pressed(k)) this.useSkill(i, aim, aimAng); });
     // ataque pesado (botão direito; Shift+direito = mover até o ponto)
     const shift = input.key('ShiftLeft') || input.key('ShiftRight');
-    if (input.clicked(2) && !shift && !g.uiBlocking && !g.channel && this.heavyCd <= 0 && !this.heavy && !this.leap) this.startHeavy(aimAng);
+    if (input.clicked(2) && !shift && !g.uiBlocking && !g.channel && this.heavyCd <= 0 && !this.heavy && !this.leap) {
+      if(!g.survival) this.startHeavy(aimAng);
+      else if(beginAction(this,'heavy',1,aimAng,aim)) this.heavyCd=this.isGun ? .75:1.1;
+    }
     if (this.heavy) {
       this.heavy.t += dt;
       this.facing = angleLerp(this.facing, aimAng, Math.min(1, dt * 10));
@@ -301,9 +331,14 @@ export class Player {
       if (this.reloadT <= 0) { this.ammo = this.w.mag; sfx.reload(this.profile.equipped.base, true); }
     }
 
-    const attacking = input.mouseDown(0) && !g.uiBlocking && !g.channel && !this.heavy && !this.flurry && !this.leap;
+    // Buffer single taps near the end of a swing so fast combos survive a slow frame.
+    if (input.clicked(0) && !g.uiBlocking && !g.channel)
+      this.queuedUntil = g.time + (g.survival ? .065 : .14);
+    const attacking = (input.mouseDown(0) || this.queuedUntil>g.time) && !this.lunge && this.spinT<=0 && !this.action && !g.uiBlocking && !g.channel && !this.heavy && !this.flurry && !this.leap;
     if (attacking) {
+      if(this.atkCd<=0 && this.reloadT<=0) this.queuedUntil=0;
       if (this.isGun) this.fire(aimAng);
+      else if(g.survival) beginAction(this,'strike',1,aimAng,aim);
       // no ar (acima de 25 cm do apoio): golpe descendente
       else if (this.airborne && !this.plunge && this.y - this.support > 0.25 && input.clicked(0)) this.startPlunge(aimAng);
       else if (!this.plunge) this.swing(aimAng);
@@ -316,6 +351,7 @@ export class Player {
     // Tempestade de lâminas
     if (this.spinT > 0) {
       this.spinT -= dt; this.spinTick -= dt;
+      this.whirl += dt * (13 + 8 * Math.min(1,this.spinT*3));
       if (this.spinTick <= 0) {
         this.spinTick = 0.25;
         this.hitAround(3.7, null, this.spinDmg || 15 * this.stats.skillPower, null, 3);
@@ -328,15 +364,35 @@ export class Player {
     const moving = Math.hypot(mx, mz) > 0.1;
     let face = aimAng;
     if (!attacking && moving && this.moveTarget) face = Math.atan2(mx, mz);
-    this.facing = angleLerp(this.facing, face, Math.min(1, dt * 18));
+    if (this.action) face=this.action.angle;
+    this.facing = angleLerp(this.facing, face, 1-Math.exp(-dt*(g.survival?13:24)));
 
-    this.animate(dt, moving ? speed : 0);
+    const travelSpeed=this.airborne ? 0 : Math.min(speed,Math.hypot(this.vel.x,this.vel.z));
+    this.animate(dt, moving ? travelSpeed : 0);
     if (this.swapT > 0 || this.reloadT > 0) {
       rig.handR.rotation.set(0,0,0);
       rig.handL.rotation.set(0,0,0);
     } else {
-      const motion = this.heavy || this.plunge || this.leap ? 1 : Math.sin(this.attackAnim * Math.PI);
+      const motion = this.heavy || this.plunge || this.leap || this.spinT>0 ? 1 : Math.sin(this.attackAnim * Math.PI);
       poseEquipment(rig, motion, false, this.recoil);
+    }
+    if (this.throwT>0) {
+      this.throwT-=dt;
+      const k=1-Math.max(0,this.throwT)/.32;
+      const reach=Math.sin(k*Math.PI);
+      rig.armL.rotation.x-=reach*(2.4-1.7*k);
+      rig.elbowL.rotation.x*=1-reach;
+      rig.torso.rotation.y+=reach*.34;
+    }
+    if(this.action) {
+      actionPose(rig,this.action);
+      if(!this.isGun) poseEquipment(rig,Math.sin(Math.PI*this.action.t/this.action.duration));
+    }
+    if(g.survival && g.channel && !this.action){
+      const k=Math.sin(Math.PI*g.channel.t/g.channel.dur);
+      rig.torso.rotation.x+=.67*k;rig.body.position.y-=.26*k;
+      rig.kneeL.rotation.x+=k;rig.kneeR.rotation.x+=k;
+      rig.legL.rotation.x-=.65*k;rig.legR.rotation.x-=.46*k;
     }
     if (this.quiet) {
       rig.body.position.y -= 0.072;
@@ -346,7 +402,7 @@ export class Player {
     }
     if (g.fps) rig.torso.rotation.y = 0; // 1ª pessoa: tronco não gira para dentro da câmera (braços seguem o golpe)
     rig.root.position.set(this.pos.x, (this.leapY || 0) + this.y, this.pos.z);
-    rig.root.rotation.y = this.spinT > 0 ? g.time * 22 : this.facing + (this.atkKind === 'spin' ? this.spinAng : 0);
+    rig.root.rotation.y = this.spinT > 0 ? this.facing + this.whirl : this.facing + (this.atkKind === 'spin' ? this.spinAng : 0);
     this.updateTrail(dt);
   }
 
@@ -417,6 +473,7 @@ export class Player {
     return { tip, base };
   }
   updateTrail(dt) {
+    if (this.game.survival) return;
     if (this.isGun) { this.trail.update(dt, _v1, _v2, false); return; }
     if (!this.blade) this.blade = this.bladeAxis();
     const h = this.heavy;
@@ -431,7 +488,7 @@ export class Player {
   // Troca entre a arma na mão e a reserva (fogo ⇄ lâmina). A reserva fica no corpo.
   swapWeapons() {
     const p = this.profile, g = this.game;
-    if (!p.secondary || this.swapT > 0 || this.heavy || this.plunge || this.flurry || this.leap || this.dead) return;
+    if (this.action || !p.secondary || this.swapT > 0 || this.heavy || this.plunge || this.flurry || this.leap || this.dead) return;
     if (this.isGun) this.ammoBy[p.equipped.uid] = this.ammo;
     const next = p.secondary;
     p.secondary = p.equipped;
@@ -452,22 +509,26 @@ export class Player {
     sfx.reload(this.profile.equipped.base);
   }
 
-  fire(ang) {
-    if (this.reloadT > 0 || this.atkCd > 0) return;
+  fire(ang,technique) {
+    if (this.reloadT > 0 || (!technique && this.atkCd > 0)) return;
     const g = this.game;
     if (this.ammo <= 0) { sfx.empty(); this.startReload(); return; }
     const rate = this.w.rate * this.stats.atkSpeed * (this.rapidT > 0 ? 2 : 1);
-    this.atkCd = 1 / rate;
+    this.atkCd = Math.max(this.atkCd,1/rate);
     if (this.rapidT <= 0) this.ammo--;
     this.netShot++;
     const mp = new THREE.Vector3();
     (this.rig.muzzle || this.rig.handR).getWorldPosition(mp);
     const base = this.profile.equipped.base, size = MUZZLE[base] || 1;
-    const spread = this.w.spread * this.stats.spreadMult;
+    const aimed=technique?.id==='perfurante', repel=technique?.id==='chumbo';
+    const wobble=g.survival ? 1 + Math.min(1,this.vel.length()/4) + g.survival.fatigue*.006 : 1;
+    const spread = this.w.spread * this.stats.spreadMult * (aimed ? .09:wobble);
+    const muzzleBlocked = g.survival && !g.world.clearPath(this.pos,mp,this.y+1.05);
     for (let i = 0; i < this.w.pellets; i++) {
       const a = ang + (Math.random() - 0.5) * 2 * spread;
-      const { dmg, crit } = this.damageRoll(this.w.dmg);
-      g.spawnBullet(mp.x, mp.y, mp.z, a, dmg, crit, this.w.range, this.w.pierce || 0, base);
+      const { dmg, crit } = this.damageRoll(this.w.dmg*(technique?.scale??1)*(aimed?2:1));
+      if (!muzzleBlocked) g.spawnBullet(mp.x, mp.y, mp.z, a, dmg, crit, repel?8:this.w.range,
+        (this.w.pierce||0)+(aimed?2:0),base,repel?11:2.2);
     }
     g.effects.muzzle(mp.x, mp.y, mp.z, size, ang);
     const port = this.rig.weapon.localToWorld(new THREE.Vector3(0.05,-this.w.len*0.29,0.07));
@@ -557,6 +618,7 @@ export class Player {
       const dx = z.pos.x - this.pos.x, dz = z.pos.z - this.pos.z, d = Math.hypot(dx, dz);
       if (d > reach + z.radius) continue;
       if (cone && d > 0.6 && Math.abs(angleDiff(cone.ang, Math.atan2(dx, dz))) > cone.arc / 2) continue;
+      if (g.survival && !g.world.clearPath(this.pos,z.pos,this.y+1.03)) continue;
       this.dealDamage(z, baseDmg, { kx: (dx / (d || 1)) * knock, kz: (dz / (d || 1)) * knock, melee, stun, heavy: heavy || baseDmg > 40 });
       if (hitSet) hitSet.add(z);
       any = true;
@@ -566,6 +628,7 @@ export class Player {
       const dx = n.x - this.pos.x, dz = n.z - this.pos.z, d = Math.hypot(dx, dz);
       if (d > reach + n.radius) continue;
       if (cone && Math.abs(angleDiff(cone.ang, Math.atan2(dx, dz))) > cone.arc / 2 + 0.3) continue;
+      if(g.survival && !g.world.clearPath(this.pos,n,this.y+1.03,n.radius))continue;
       const { dmg, crit } = this.damageRoll(baseDmg, melee);
       g.damageNest(n, dmg, crit);
       if (hitSet) hitSet.add(n);
@@ -579,23 +642,30 @@ export class Player {
     const attacking = this.attackAnim > 0;
     if (this.attackAnim <= 0) { this.overhead = false; if (!this.plunge) this.atkKind = null; this.spinAng = 0; }
     const step = humanGait(rig, this.gait, dt, this.dashT > 0 ? 0 : speed, { runAt: 8, freeArms: false, freeTorso: !attacking && !this.isGun });
-    if (step) sfx.step(speed > 7 ? 1 : 0, this.game.mapDef.theme);
+    if (step && !this.quiet) sfx.step(speed > 7 ? 1 : 0, this.game.mapDef.theme);
     this.recoil = Math.max(0, this.recoil - dt * 10);
     const m = this.gait.blend, s = Math.sin(this.gait.ph);
-    if (this.dashT > 0) {
+    if (this.dashT > 0 && this.game.survival) {
+      const k=Math.sin(Math.PI*this.dashT/.19);
+      rig.body.position.y-=.095*k;
+      rig.torso.rotation.x+=.32*k;
+      rig.legL.rotation.x=-.72*k; rig.legR.rotation.x=.64*k;
+      rig.kneeL.rotation.x=.48*k;
+    } else if (this.dashT > 0) {
       // esquiva: corpo baixo e inclinado, pernas recolhidas
       rig.torso.rotation.x = 0.55; rig.body.position.y = -0.12;
       rig.kneeL.rotation.x = rig.kneeR.rotation.x = 1.0;
       rig.legL.rotation.x = -0.6; rig.legR.rotation.x = 0.2;
     }
     if (this.isGun) {
+      if(this.attackAnim>0)this.attackAnim=Math.max(0,this.attackAnim-dt/this.attackDur);
       const reloading = this.reloadT > 0;
       // braço direito aponta a arma; esquerdo apoia na empunhadura frontal
       rig.armR.rotation.set(-Math.PI / 2 + this.recoil * 0.22 + (reloading ? 0.55 : 0), 0.1, 0);
       rig.elbowR.rotation.x = -0.05 - this.recoil * 0.15 - (reloading ? 0.7 : 0);
       rig.armL.rotation.set(-1.05 + (reloading ? 0.35 : 0), -0.75, 0);
       rig.elbowL.rotation.x = -0.75 - (reloading ? 0.6 : 0);
-      rig.torso.rotation.y = M.lerp(rig.torso.rotation.y, -0.12, 0.2);
+      rig.torso.rotation.y = M.damp(rig.torso.rotation.y, -0.12, 13,dt);
       rig.head.rotation.y = 0.1;
     } else if (this.heavy && !this.isGun) {
       // carrega acima da cabeça e desce
@@ -687,6 +757,20 @@ export class Player {
       if (!attacking) { rig.armL.rotation.x = -0.9 + 0.3 * rise; if (!this.isGun) rig.armR.rotation.x = -0.9 + 0.3 * rise; }
     }
     if (this.leap) { rig.legL.rotation.x = -0.9; rig.legR.rotation.x = 0.3; rig.kneeL.rotation.x = 1.2; rig.kneeR.rotation.x = 1.0; rig.armR.rotation.set(-2.8, 0, 0); rig.torso.rotation.x = 0.2; }
+    if (this.spinT>0) {
+      rig.armR.rotation.set(-1.51,-1.32,-.16);
+      rig.armL.rotation.set(-1.26,1.27,.13);
+      rig.elbowR.rotation.x=-.1;
+      rig.torso.rotation.y=.31;
+      rig.body.position.y-=.095;
+      rig.kneeR.rotation.x+=.48;
+    }
+    if(this.game.survival && !this.action && !this.airborne){
+      const strain=this.game.survival.fatigue*.01;
+      const breath=Math.sin(this.gait.breath*4)*strain;
+      rig.torso.rotation.x+=strain*.11+breath*.019;
+      rig.body.position.y+=breath*.012;
+    }
     if (this.flurry) rig.torso.rotation.y = Math.sin(this.game.time * 40) * 0.35;
   }
 }

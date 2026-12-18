@@ -853,6 +853,7 @@ function buildBlockyHumanoid(ap, opts = {}) {
   const torso = new THREE.Group(); torso.position.y = hipY; body.add(torso);
   add(torso, geos.torso);
   const head = new THREE.Group(); head.position.y = D.bodyH; torso.add(head);
+  head.scale.set(.72,.82,.77);
   add(head, geos.head);
   let em = null;
   if (zombie) { // olhos brilhantes nas órbitas pintadas

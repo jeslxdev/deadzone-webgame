@@ -629,6 +629,9 @@ async function api(req, res, url) {
 // Só o que o navegador precisa é público: o código do servidor, dados,
 // dependências e configurações nunca são servidos.
 const PUBLIC_RE = /^\/(?:index\.html|favicon\.ico|(?:js|css|assets|models|sounds)\/[\w\-. /]+)$/;
+// O HTML estático usa a CDN. O servidor fornece os módulos da versão instalada.
+const threeBuild = path.dirname(require.resolve('three'));
+const threeModule = /^\/vendor\/three\/(build\/three\.module\.js|examples\/jsm\/(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+\.js)$/;
 const server = http.createServer((req, res) => {
   let url, p;
   try { url = new URL(req.url, 'http://x'); p = decodeURIComponent(url.pathname); }
@@ -636,12 +639,24 @@ const server = http.createServer((req, res) => {
   if (url.pathname.startsWith('/api/')) return api(req, res, url);
   if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, SEC_HEADERS); return res.end(); }
   if (p === '/') p = '/index.html';
+  const modulePath = threeModule.exec(p);
+  if (modulePath) {
+    return fs.readFile(path.join(threeBuild, '..', modulePath[1]), (err, js) => {
+      if (err) { res.writeHead(404, SEC_HEADERS); return res.end(); }
+      res.writeHead(200, { ...SEC_HEADERS, 'Content-Type': types['.js'], 'Cache-Control': 'no-cache' });
+      res.end(req.method === 'HEAD' ? undefined : js);
+    });
+  }
   if (!PUBLIC_RE.test(p) || p.includes('..') || p.includes('/.')) { res.writeHead(404, { ...SEC_HEADERS, 'Cache-Control': 'no-store' }); return res.end('404'); }
   const file = path.join(root, path.normalize(p));
   if (!file.startsWith(root + path.sep)) { res.writeHead(403, SEC_HEADERS); return res.end(); }
   fs.readFile(file, (err, data) => {
     if (err) { res.writeHead(404, { ...SEC_HEADERS, 'Cache-Control': 'no-store' }); return res.end('404'); }
     const ext = path.extname(file).toLowerCase();
+    if (p === '/index.html') {
+      data = data.toString('utf8').replaceAll('https://cdn.jsdelivr.net/npm/three@0.170.0/', '/vendor/three/');
+      if (process.env.DEADZONE_LOCAL_FONTS === '1') data = data.replace(/<link [^>]*href="https:\/\/fonts\.[^>]+>/g, '');
+    }
     const headers = { ...SEC_HEADERS, 'Content-Type': types[ext] || 'application/octet-stream', 'Cache-Control': 'no-store' };
     if (ext === '.html') { sessionOf(req, res); headers['Content-Security-Policy'] = csp(req); } // garante cookie de sessão
     res.writeHead(200, headers);

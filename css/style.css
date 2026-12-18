@@ -657,3 +657,58 @@ body.using-pad :is(button, input, select):focus { outline: 3px solid var(--gold)
   .survival-ui #needs { gap:4px; }
   .survival-ui #needs b { display:block; float:none; }
 }
+
+/* Expedition HUD. Reserve the edges for vitals, navigation and equipment. */
+body[data-screen=game] .feedback-launch { display:none }
+#hud { --field:#ffad68; --glass:rgba(23,19,17,.91); --line:#685448 }
+#hud.survival-ui { --field:#d9c595; --glass:rgba(18,25,23,.92); --line:#60665b }
+#hud .field-mode, #hud .move-name {display:none}
+@media (min-width:760px) {
+  body:not([data-touch]) #hud .hud-tl {width:clamp(225px,22vw,268px);padding:8px 10px}
+  body:not([data-touch]) #hud .panel {border-radius:2px;background:var(--glass);border:1px solid var(--line)}
+  body:not([data-touch]) #hud .hud-tl {border-left:3px solid var(--field)}
+  body:not([data-touch]) #hud .hud-name {font-size:16px}
+  body:not([data-touch]) #hud .hud-name .lvl {color:var(--field)}
+  body:not([data-touch]) #hud .expedition-status {font-size:12px}
+  body:not([data-touch]) #hud .hud-top {left:53%;max-width:calc(92vw - 450px);width:max-content}
+  body:not([data-touch]) #hud .objective {font:600 12px/1.35 Arial,sans-serif;white-space:normal;gap:4px 12px;flex-wrap:wrap;justify-content:center;padding:6px 10px}
+  body:not([data-touch]) #hud .objective span {text-align:center}
+  body:not([data-touch]) #hud .objective b {color:var(--field)}
+  body:not([data-touch]) #hud .safe-tag {top:82px;font-size:12px;color:#c5da99;left:53%}
+  body:not([data-touch]) #hud .hud-tr {width:clamp(138px,15vw,192px);text-align:right}
+  body:not([data-touch]) #hud #minimap {width:100%;height:auto;border:1px solid var(--line);border-radius:2px}
+  body:not([data-touch]) #hud .mm-legend {display:none}
+  body:not([data-touch]) #hud .hud-br {bottom:86px;font-size:12px;padding:5px 9px}
+  body:not([data-touch]) #hud .hud-bottom {gap:4px;bottom:12px}
+  #hud .field-mode {position:absolute;display:block;bottom:calc(100% + 4px);left:0;color:#e9e4d4;padding:4px 7px;font:700 10px/1.1 Arial,sans-serif;letter-spacing:1.3px;text-transform:uppercase;background:var(--glass);border-left:2px solid var(--field)}
+  #hud .hud-bottom .slot {background:var(--glass);border:1px solid var(--line);border-radius:2px;height:52px;width:51px}
+  #hud .hud-bottom .slot.weapon {width:117px;border-bottom:2px solid var(--field)}
+  #hud .hud-bottom .slot.performing {border-color:#e7ce95;background:#433d2a}
+  #hud .hud-bottom .empty-slot {width:31px;opacity:.5}
+  #hud .hud-bottom .slot[id^=s-k]:not(.empty-slot){width:88px;padding-bottom:13px}
+  #hud .hud-bottom .slot .s-ic .ic {width:23px;height:23px}
+  #hud .hud-bottom .s-key {top:3px;left:5px;right:auto;bottom:auto;color:var(--field);font:700 10px Arial}
+  #hud .hud-bottom .slot .cnt {left:auto;right:5px}
+  #hud .hud-bottom .slot .move-name {display:block;position:absolute;bottom:4px;font:600 10px/1 Arial,sans-serif;color:#e0dece;text-align:center}
+  #hud .hud-bottom .slot .cdt {padding-bottom:12px;font-size:16px}
+  #hud .hud-help {bottom:100px}
+  #hud .hud-bottom .slot .rank {font-size:10px;color:var(--field)}
+  #hud .hud-bottom .slot .s-txt {font-size:12px}
+  #hud .hud-bottom .slot.weapon .s-key {top:auto;bottom:2px;left:auto;right:4px}
+}
+
+.t-sneak[aria-pressed=true] {background:#566743;border-color:#d0dba5}
+body[data-touch] #hud .hud-tl {z-index:6}
+body[data-touch] #hud .expedition-status {font-size:11px}
+body[data-touch] #hud .t-top {top:calc(var(--vitals-bottom, 100px) + 6px)}
+body[data-touch] #hud .party {top:calc(var(--vitals-bottom, 100px) + 50px)}
+@media (orientation:portrait) {
+  body[data-touch] #hud .hud-top {top:calc(var(--vitals-bottom, 100px) + 4px)}
+  body[data-touch] #hud .safe-tag {top:calc(var(--vitals-bottom, 100px) + var(--objective-h, 32px) + 6px)}
+  body[data-touch] #hud .t-top {top:calc(var(--vitals-bottom, 100px) + var(--objective-h, 32px) + 28px)}
+  body[data-touch] #hud .party {top:calc(var(--vitals-bottom, 100px) + var(--objective-h, 32px) + 70px)}
+}
+@media (min-width:760px) {
+  #hud .hud-bottom .slot[id^=s-k] .move-name {max-width:84px;line-height:10px}
+  #hud .hud-bottom .slot[id^=s-k] .rank {font-size:10px}
+}
