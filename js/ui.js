@@ -622,6 +622,8 @@ export class HUD {
       const special = z.rank !== 'normal';
       if ((g.survival && z.rank!=='boss' && z.rank!=='miniboss') || (!special && z.hp>=z.maxHp)) continue;
       if (z.rank === 'boss' && z.state === 'dormant') continue;
+      if (g.fps && (Math.hypot(z.pos.x-g.player.pos.x,z.pos.z-g.player.pos.z)>22 ||
+          !g.world.clearPath(g.player.pos,z.pos,g.player.y+1.5,.3))) continue;
       const s = this.project(z.pos.x, 2.15 * z.scale + 0.2, z.pos.z);
       if (!s || s[0] < -50 || s[0] > innerWidth + 50 || s[1] < -50 || s[1] > innerHeight + 50) continue;
       const w = special ? 40 + z.scale * 18 : 34, hgt = special ? 6 : 4;
@@ -645,6 +647,8 @@ export class HUD {
     }
     for (const n of g.world.nests) {
       if (!n.alive || (g.sight && !g.sight.sees(n, 2))) continue;
+      if (g.fps && (Math.hypot(n.x-g.player.pos.x,n.z-g.player.pos.z)>32 ||
+          !g.world.clearPath(g.player.pos,n,g.player.y+1.5,n.mother?5:2.5))) continue;
       const s = this.project(n.x, n.mother ? 8 : 3.8, n.z);
       if (!s) continue;
       const w = n.mother ? 120 : 70;

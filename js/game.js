@@ -1,3 +1,4 @@
+import { makeSky } from './sky.js';
 import { makeMist, updateTension } from './atmosphere.js';
 import { Disturbances } from './disturbances.js';
 import { Sight } from './sight.js';
@@ -13,7 +14,7 @@ import { Input } from './input.js';
 import { Player } from './player.js';
 import { Zombie } from './zombies.js';
 import { HUD } from './ui.js';
-import { sfx, initAudio, toggleMute } from './audio.js';
+import { sfx, initAudio, toggleMute, setShelter } from './audio.js';
 import { rollLoot, zombieDrop, addToBag, grantXp, saveProfile, mergeInto, itemInfo, randomWeapon, deriveStats } from './rpg.js';
 import { rand, randi, pick, weighted, clamp, uid, angleLerp } from './util.js';
 import { icon } from './icons.js';
@@ -74,19 +75,22 @@ export class Game {
     scene.add(sun, sun.target);
     this.playerLight = new THREE.PointLight(0xffe2c0, 14, 16, 1.3);
     scene.add(this.playerLight);
+    this.sky=makeSky(scene,mapDef.theme);
+    this.cover=0;
+    this.coverAt=0;
+    this.shelter=0;
+    this.twilight=this.sky.update(0,false,this.survival?.hour);
     if (this.survival) {
-      this.dayFog = scene.fog.color.clone();
-      this.daySky = scene.background.clone();
-      this.daySun = sun.color.clone();
       this.dusk = new THREE.Color(0xf48347);
-      this.cover = 0;
+
       this.beam = new THREE.SpotLight(0xffe5bc, 0, 10, 0.48, 0.75, 1.4);
       scene.add(this.beam, this.beam.target);
     }
 
     this.skyLight.color.lerp(new THREE.Color(0xb6c9da), .64);
     this.sun.color.lerp(new THREE.Color(0xffebca), .56);
-    if (this.survival) this.daySun.copy(this.sun.color);
+    this.daySun=sun.color.clone();
+    this.dayAmbient=this.skyLight.color.clone();
     this.seed = opts.seed ?? ((Math.random() * 1e9) | 0);
     this.world = createWorld(scene, mapDef, this.seed);
     this.effects = new Effects(scene);
@@ -829,8 +833,6 @@ export class Game {
       c.position.set(cam.target.x, cam.zoomDist * Math.sin(cam.pitch), cam.target.z + cam.zoomDist * Math.cos(cam.pitch));
     }
     c.lookAt(cam.target.x,0,cam.target.z);
-    this.sun.position.set(p.x - 22, 45, p.z + 18);
-    this.sun.target.position.set(p.x, 0, p.z);
     this.playerLight.position.set(p.x, 3.2, p.z + 0.5);
     // A posição de navegação não inclui a altura dos saltos e das plataformas.
     const feet = pl.rig.root.position;
@@ -916,8 +918,6 @@ export class Game {
     c.position.set(p.x+fx*0.24, pl.y+(pl.leapY || 0)+eyeHeight, p.z+fz*0.24);
     c.lookAt(c.position.x+fx*cp,c.position.y+Math.sin(this.fpsPitch),c.position.z+fz*cp);
     if(c.fov !== 72){c.fov=72;c.updateProjectionMatrix();}
-    this.sun.position.set(p.x - 22, 45, p.z + 18);
-    this.sun.target.position.set(p.x, 0, p.z);
     this.playerLight.position.set(p.x, 3.2, p.z + 0.5);
     this.world.updateOcclusion(c, p, dt, true);
     updateOcclusionWindow(c, p, false); // nada fica transparente em 1ª pessoa
@@ -938,20 +938,19 @@ export class Game {
     const tired = s.fatigue >= 90, critical = s.critical;
     const hurt = s.tick(dt, this.time, this.playerInSafeZone(), this.bag.length / p.stats.bagSlots);
     const daylight = clamp(0.5 + 1.8 * Math.cos((s.hour - 12) * Math.PI / 12), 0, 1);
-    this.cover = THREE.MathUtils.damp(this.cover, this.world.shelterAt(p.pos), 5, dt);
+    this.daylight=daylight;
     const light = daylight * (1 - 0.62 * this.cover);
     this.visibilityLight = light;
     const warm = Math.sin(daylight*Math.PI);
-    this.sun.intensity = 0.055 + 2.12 * light;
+    this.sun.intensity = 0.115 + 2.12 * light;
     this.sun.color.setHex(0x829fce).lerp(this.daySun,daylight).lerp(this.dusk,warm*.76);
     this.scene.environmentIntensity=.065+.23*light;
-    this.skyLight.intensity = 0.18 + 1.38 * light;
-    this.scene.background.setHex(0x060911).lerp(this.daySky, daylight);
+    this.skyLight.intensity = 0.28 + 1.30 * light;
+    this.skyLight.color.setHex(0x89aad5).lerp(this.dayAmbient,daylight).lerp(this.dusk,warm*.22);
     const fog = this.scene.fog;
-    fog.color.setHex(0x080d17).lerp(this.dayFog, light);
     // A câmera isométrica fica a 38 unidades do centro.
-    fog.near = this.fps ? 5 + light * 19 : 39 + light * 6;
-    fog.far = this.fps ? 18 + light * 70 : 51 + light * 59;
+    fog.near = this.fps ? 7 + daylight * 17 : 39 + daylight * 6;
+    fog.far = this.fps ? 49 + daylight * 49 + warm*23 : 62 + daylight * 48;
     this.playerLight.intensity = this.fps ? 0.55 : 3.4 + this.cover*daylight*5;
     this.playerLight.distance = 6;
     const angle = this.fps ? this.fpsYaw : p.facing;
@@ -988,6 +987,11 @@ export class Game {
       }
       this.time += dt;
       this.world.update(dt,this.player.pos);
+      if(this.time>=this.coverAt){
+        this.shelter=this.world.shelterAt(this.player.pos);
+        this.coverAt=this.time+.12;
+      }
+      this.cover=THREE.MathUtils.damp(this.cover,this.shelter,5,dt);
       if (this.survival && !this.player.dead && !this.ended) this.updateSurvival(dt);
       this.player.update(dt, inp);
       if (this.sounds && !this.coop?.isClient) {
@@ -1026,12 +1030,20 @@ export class Game {
       this.autosaveT -= dt;
       if (this.autosaveT <= 0) { this.autosaveT = 30; saveProfile(this.profile); }
     }
+    this.twilight=this.sky.update(this.time,this.fps,this.survival?.hour);
+    const sunDir=this.sky.direction, target=this.sun.target.position;
+    target.copy(this.player.pos);
+    this.sun.position.copy(sunDir);
+    this.sun.position.y=Math.max(.38,sunDir.y);
+    this.sun.position.setLength(56).add(target);
+    this.world.daylight(this.time,this.daylight??1);
+    setShelter(this.cover,this.daylight??1);
     this.updateCamera(dt);
     if (this.sight) {
       const p = this.player;
       this.sight.update(p.pos, this.fps ? this.fpsYaw : p.facing, this.visibilityLight ?? 1,
         this.world.colliders, (p.quiet ? 1.25 : 1.5) + p.y);
-      this.mist.update(p.pos,this.time,this.sight.light);
+      this.mist.update(p.pos,this.time,this.daylight??1,this.cover,this.twilight,this.fps);
       if (!this.uiBlocking || this.coop) updateTension(this,dt);
     }
     this.presenceTimer -= dt;
@@ -1069,6 +1081,7 @@ export class Game {
     if (this.touch) this.touch.dispose();
     for (const z of this.zombies) z.remove();
     this.effects.clear();
+    this.sky.dispose();
     this.mist?.dispose();
     this.world.dispose();
     this.input.dispose();

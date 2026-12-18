@@ -11,6 +11,7 @@ import { mulberry32, rand, randi, pick, weighted, clamp } from './util.js';
 import { mat, box } from './character.js';
 import { addOcclusion } from './occlusion.js';
 import { lowPower } from './device.js';
+import { cloudShade } from './sky.js';
 import { makeFlames, makeFirePit, asphaltBump } from './camp.js';
 import { PIX, facadePix } from './pixtex.js';
 import { buildSafeBase } from './base.js';
@@ -243,7 +244,7 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
   const colliders = [];
   const containerSpecs = [];
   const fireSpots = [];
-  const lampSpots = [];
+  const lampSpots = [], workingLamps=[];
   const group = new THREE.Group();
   scene.add(group);
 
@@ -763,6 +764,7 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
     addPlain(0, 0, 0, l.x, 2.5, l.z, 0x3a3a3a, { geo: new THREE.CylinderGeometry(0.08, 0.12, 5, 6) });
     addPlain(1.2, 0.12, 0.2, l.x + 0.5, 4.95, l.z, 0x3a3a3a);
     const lit = r() < 0.35;
+    if (lit) workingLamps.push(l);
     addPlain(0.5, 0.12, 0.3, l.x + 1.0, 4.85, l.z, lit ? 0xffd890 : 0x2a2a2a, { glow: lit });
   }
 
@@ -1179,6 +1181,32 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(S, S), new THREE.MeshStandardMaterial({ map: groundTex, roughness: 0.92, bumpMap: groundBump, bumpScale: lowPower ? 0.6 : 1.1 }));
   ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true;
   group.add(ground);
+  const shade = cloudShade(ground,S);
+  // Uma única malha para a luz residual dos postes que têm lâmpada acesa.
+  const lampMat = new THREE.ShaderMaterial({
+    uniforms:{strength:{value:0}}, transparent:true, depthWrite:false, blending:THREE.AdditiveBlending,
+    vertexShader:`varying vec2 local;
+      void main(){
+        local=uv*2.-1.;
+        gl_Position=projectionMatrix*modelViewMatrix*instanceMatrix*vec4(position,1.);
+      }`,
+    fragmentShader:`uniform float strength;
+      varying vec2 local;
+      void main(){
+        float halo=1.-smoothstep(.0,1.,length(local));
+        gl_FragColor=vec4(vec3(.13,.067,.022)*halo*halo,strength);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`
+  });
+  const pools=new THREE.InstancedMesh(new THREE.PlaneGeometry(9,7).rotateX(-Math.PI/2),lampMat,workingLamps.length);
+  workingLamps.forEach((l,i)=>pools.setMatrixAt(i,new THREE.Matrix4().makeTranslation(l.x+1,.024,l.z)));
+  group.add(pools);
+  function daylight(t,day) {
+    shade(t,day);
+    pools.visible=day<.98;
+    lampMat.uniforms.strength=.44*(1-day);
+  }
   const outer = new THREE.Mesh(new THREE.PlaneGeometry(S * 4, S * 4), new THREE.MeshStandardMaterial({ color: 0x1e1c1a, roughness: 1 }));
   outer.rotation.x = -Math.PI / 2; outer.position.y = -0.02;
   group.add(outer);
@@ -1570,6 +1598,7 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
       }
     });
     for (const f of fires) f.flame.dispose(); // chamas/fogueira (materiais próprios)
+    ground.material.dispose(); pools.dispose(); lampMat.dispose();
     groundTex.dispose(); groundBump.dispose();
     facadeMat.dispose(); plainMat.dispose(); glowMat.dispose();
     for (const b of fadeBuildings) {
@@ -1598,6 +1627,6 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
       }
       return 1 - THREE.MathUtils.smoothstep(nearest, 0, 3);
     },
-    markLooted, addTreasure, update, updateOcclusion, dispose,
+    markLooted, addTreasure, update, daylight, updateOcclusion, dispose,
   };
 }

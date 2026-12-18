@@ -50,7 +50,7 @@ async function loadSamples() {
   } catch {}
 }
 const lastSample = {};
-function playSample(ev, { gain = 1, pan = 0, rate = 1, rev = 0, bus = sfxBus, delay = 0, cutoff = 0, maxDuration = Infinity } = {}) {
+function playSample(ev, { gain = 1, pan = 0, rate = 1, rev = 0, bus = sfxBus, delay = 0, cutoff = 0, maxDuration = Infinity, offset = 0, release = .022, attack = .0015, bend = 1 } = {}) {
   const list = samples[ev];
   if (!list || !list.length) return false;
   const src = ctx.createBufferSource();
@@ -62,11 +62,18 @@ function playSample(ev, { gain = 1, pan = 0, rate = 1, rev = 0, bus = sfxBus, de
   src.buffer = list[index];
   src.playbackRate.value = rate * (0.985 + Math.random() * 0.03);
   const start = ctx.currentTime + delay;
-  const duration = Math.min(src.buffer.duration / src.playbackRate.value, maxDuration);
-  const fade = Math.min(0.022, duration * 0.18);
+  const available = (src.buffer.duration-offset)/src.playbackRate.value;
+  if (available <= 0) return false;
+  const duration = Math.min(available / Math.max(1,bend), maxDuration);
+  if (bend !== 1) {
+    const rate=src.playbackRate.value;
+    src.playbackRate.setValueAtTime(rate,start+duration*.19);
+    src.playbackRate.linearRampToValueAtTime(rate*bend,start+duration);
+  }
+  const fade = Math.min(release, duration * 0.47);
   const envelope = ctx.createGain();
   envelope.gain.setValueAtTime(0, start);
-  envelope.gain.linearRampToValueAtTime(1, start + Math.min(0.0015, duration * 0.08));
+  envelope.gain.linearRampToValueAtTime(1, start + Math.min(attack, duration * 0.35));
   envelope.gain.setValueAtTime(1, start + duration - fade);
   envelope.gain.linearRampToValueAtTime(0, start + duration);
   src.connect(envelope);
@@ -75,7 +82,7 @@ function playSample(ev, { gain = 1, pan = 0, rate = 1, rev = 0, bus = sfxBus, de
     const filter = ctx.createBiquadFilter(); filter.type = 'lowpass'; filter.frequency.value = cutoff;
     envelope.connect(filter); filter.connect(output);
   } else envelope.connect(output);
-  src.start(start);
+  src.start(start, offset);
   src.stop(start + duration);
   return true;
 }
@@ -318,91 +325,56 @@ function voice(o, t, { f0, f1, dur, formants, vib = 6, vibDepth = 8, breath = 0.
   src.start(t); lfo.start(t); src.stop(t + dur + 0.05); lfo.stop(t + dur + 0.05);
   if (breath) noise(o, { buf: pink, t, dur, a: dur * 0.3, peak: breath, type: 'bandpass', f: 900, q: 1.2 });
 }
-// Voz de zumbi: dente-de-serra grave + "vocal fry" (modulação de amplitude
-// áspera ~30 Hz) + formantes de vogal fechada ("uhh"/"ohh") + leve distorção.
-// Abafada em passa-baixa para soar grave e gutural.
-function zvoice(o, t, { f = 70, dur = 1.1, contour = [0.9, 1.15, 0.8], fry = 32, fryDepth = 0.65, vowel = 'u', syll = 2, noiseAmt = 0.25, bright = 1700 }) {
-  const V = { u2: [[300, 6, 1], [690, 7, 0.65], [1250, 9, 0.25], [2200, 10, 0.08]], u: [[380, 7, 1], [860, 9, 0.5], [2300, 10, 0.12]], o: [[450, 6, 1], [800, 8, 0.6], [2500, 10, 0.1]], a: [[700, 5, 1], [1150, 7, 0.6], [2600, 9, 0.15]], e: [[520, 6, 1], [1650, 8, 0.45], [2500, 10, 0.15]] }[vowel];
-  const src = ctx.createOscillator(); src.type = 'sawtooth';
-  src.frequency.setValueAtTime(f * contour[0], t);
-  src.frequency.linearRampToValueAtTime(f * contour[1], t + dur * 0.28);
-  src.frequency.linearRampToValueAtTime(f * contour[2], t + dur);
-  // instabilidade da voz (tremor irregular)
-  const jit = ctx.createOscillator(); jit.type = 'sine'; jit.frequency.value = rnd(5, 9);
-  const jitG = ctx.createGain(); jitG.gain.value = f * 0.035; jit.connect(jitG); jitG.connect(src.frequency);
-  jit.start(t); jit.stop(t + dur + 0.05);
-  const sub = ctx.createOscillator(); sub.type = 'sine'; sub.frequency.setValueAtTime(f * 0.5 * contour[0], t);
-  sub.frequency.linearRampToValueAtTime(f * 0.5 * contour[2], t + dur);
-  const subG = ctx.createGain(); subG.gain.value = 0.35;
-  // vocal fry
-  const fryG = ctx.createGain(); fryG.gain.value = 1 - fryDepth * 0.5;
-  const lfo = ctx.createOscillator(); lfo.type = 'square'; lfo.frequency.setValueAtTime(fry * rnd(0.9, 1.1), t);
-  lfo.frequency.linearRampToValueAtTime(fry * 0.7, t + dur);
-  const lfoG = ctx.createGain(); lfoG.gain.value = fryDepth * 0.5;
-  lfo.connect(lfoG); lfoG.connect(fryG.gain);
-  const d = distortion();
-  src.connect(d); sub.connect(subG); subG.connect(d); d.connect(fryG);
-  const mixG = ctx.createGain();
-  for (const [ff, q, gg] of V) {
-    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = ff * rnd(0.93, 1.07); bp.Q.value = q;
-    const fg = ctx.createGain(); fg.gain.value = gg * 2.2;
-    fryG.connect(bp); bp.connect(fg); fg.connect(mixG);
+// As vozes usam cortes das gravações. A respiração surge antes do ataque e
+// a expiração perde altura e força. Sons atrás de portas fechadas perdem agudos.
+const voices = {
+  moan:   { event:'zombie_say',    gain:.37, gap:1650, length:1.62, bend:.85 },
+  attack: { event:'zombie_attack', gain:.58, gap:310,  length:.63, bend:.86 },
+  hurt:   { event:'zombie_hurt',   gain:.25, gap:250,  length:.37, bend:.79 },
+  fall:   { event:'zombie_death',  gain:.48, gap:340,  length:1.25, bend:.72 },
+  alert:  { event:'zombie_say',    gain:.41, gap:1900, length:.82, bend:.93 }
+};
+const voiceEnds=[];
+const voiceReady=new Map();
+function infected(kind,pan,gain,info={}) {
+  if (!ctx || gain<=0) return;
+  const v=voices[kind], t=ctx.currentTime;
+  const { pitch=1, blocked=false, distance=0, heavy=false }=info;
+  const passive=kind==='moan';
+  // Reserve espaço para o golpe perto do jogador mesmo em uma horda.
+  for(let i=voiceEnds.length-1;i>=0;--i) if(voiceEnds[i]<=t) voiceEnds.splice(i,1);
+  if (voiceEnds.length >= (passive ? 1 : kind==='attack' && distance<4 ? 4 : 3)) return;
+  if (t < (voiceReady.get(kind)??0)) return;
+  voiceReady.set(kind,t+v.gap/1000);
+  const level=v.gain*gain*(blocked ? .35:1)*(heavy?1.14:1);
+  const o=out({gain:level,pan:pan*(blocked ? .57:.89),rev:blocked ? .22:.06+distance*.009});
+  const lp=ctx.createBiquadFilter();
+  lp.type='lowpass'; lp.Q.value=.58;
+  lp.frequency.value=blocked?730:Math.max(1350,5700/(1+.095*distance));
+  lp.connect(o);
+  const hp=ctx.createBiquadFilter();
+  hp.type='highpass';hp.frequency.value=heavy?52:75;hp.Q.value=.61;hp.connect(lp);
+  const lung=kind==='attack'||kind==='alert';
+  const rate=pitch*rnd(.92,1.09)*(kind==='alert'?1.09:kind==='hurt'?1.13:1);
+  const offset=kind==='fall' ? (Math.random()<.5?0:1.26)
+    : kind==='alert' ? rnd(.38,.5) : kind==='moan' ? rnd(0,.12) : kind==='attack' ? rnd(0,.18) : 0;
+  const length=v.length*rnd(.86,1.04)/rate;
+  const ok=playSample(v.event,{bus:hp, rate, offset, maxDuration:length,
+    attack:passive ? .085:kind==='alert' ? .055:.012, release:passive ? .26:kind==='alert' ? .19:.13,bend:v.bend,delay:lung ? .045:0});
+  // Textura rouca da garganta, usando outra tomada, sem osciladores de voz.
+  if(kind==='hurt') {
+    playSample('zombie_attack',{bus:hp,gain:.77,rate:rate*.9,offset:.11,maxDuration:.39,attack:.014,release:.15,bend:.76});
+  } else if(distance<14){
+    playSample(kind==='attack'?'zombie_hurt':'zombie_attack',{bus:hp,gain:kind==='alert' ? .81:kind==='attack' ? .29:.38,rate:rate*rnd(.69,.87),
+      offset:lung?0:rnd(.06,.2),delay:lung ? .018:kind==='fall' ? .04:rnd(.27,.53),attack:.043,release:.16,
+      maxDuration:lung ? .38:.65,bend:.86});
   }
-  const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = bright;
-  const env = ctx.createGain();
-  env.gain.setValueAtTime(0.0001, t);
-  if (syll >= 2) {
-    env.gain.linearRampToValueAtTime(1, t + dur * 0.08);
-    env.gain.linearRampToValueAtTime(0.75, t + dur * 0.38);
-    env.gain.linearRampToValueAtTime(0.25, t + dur * 0.47);
-    env.gain.linearRampToValueAtTime(0.9, t + dur * 0.58);
-    env.gain.linearRampToValueAtTime(0.6, t + dur * 0.85);
-  } else {
-    env.gain.linearRampToValueAtTime(1, t + dur * 0.12);
-    env.gain.linearRampToValueAtTime(0.7, t + dur * 0.7);
+  const air=ok?(lung ? .36:.19):.29;
+  noise(hp,{buf:pink,t,a:lung ? .021:.075,dur:lung ? .22:.41,type:'bandpass',f:lung?1480:650,f2:340,peak:air,q:1.1});
+  if (kind==='fall'||kind==='moan') {
+    noise(hp,{buf:pink,t:t+length*.48,a:.14,dur:.48,type:'bandpass',f:1050,f2:320,peak:.13,q:1.55});
   }
-  env.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-  mixG.connect(lp); lp.connect(env); env.connect(o);
-  if (noiseAmt) noise(o, { buf: pink, t, dur, a: dur * 0.15, peak: noiseAmt, type: 'bandpass', f: V[0][0] * 1.4, q: 2 });
-  for (const n of [src, sub, lfo]) { n.start(t); n.stop(t + dur + 0.05); }
-}
-function groan(dist = 10, pan = 0) {
-  if (dist >= 26) return;
-  const vol = (1 - Math.max(0, dist) / 26) ** 1.25;
-  if (playSample('zombie_say', { gain: 0.8 * vol, pan, rev: 0.2 })) return;
-  // Gemido original de zumbi: ar rouco, duas notas graves ligadas e sem a
-  // modulação quadrada que fazia o som parecer eletrônico.
-  const t = ctx.currentTime, dur = rnd(1.3, 1.9);
-  const o = out({ gain: 0.46 * vol, pan, rev: 0.2 + (dist / 30) * 0.5 });
-  const fundamental = rnd(72, 88);
-  const throat = ctx.createBiquadFilter(); throat.type = 'lowpass'; throat.Q.value = 1.2;
-  throat.frequency.setValueAtTime(760, t);
-  throat.frequency.linearRampToValueAtTime(420, t + dur * 0.55);
-  throat.frequency.linearRampToValueAtTime(310, t + dur);
-  const breath = ctx.createGain();
-  env(breath, t, 0.12, 0.22, dur, 'lin');
-  const rasp = noise(o, { buf: brown, t, dur, a: 0.13, peak: 0.22, type: 'bandpass', f: 520, f2: 240, q: 0.8 });
-  rasp.connect(throat); throat.connect(breath); breath.connect(o);
-  osc(o, { t, type: 'triangle', f: fundamental, f2: fundamental * rnd(0.66, 0.78), dur, a: 0.16, peak: 0.31 });
-  osc(o, { t: t + dur * 0.14, type: 'sine', f: fundamental * 0.5, f2: fundamental * 0.34, dur: dur * 0.82, a: 0.12, peak: 0.2 });
-  const wobble = ctx.createOscillator(); wobble.type = 'sine'; wobble.frequency.value = rnd(4.1, 5.7);
-  const wobbleGain = ctx.createGain(); wobbleGain.gain.value = 2.5;
-  const carrier = ctx.createOscillator(); carrier.type = 'sine'; carrier.frequency.value = fundamental;
-  wobble.connect(wobbleGain); wobbleGain.connect(carrier.frequency);
-  const vibratoEnv = ctx.createGain(); env(vibratoEnv, t, 0.3, 0.02, dur * 0.7);
-  carrier.connect(vibratoEnv); vibratoEnv.connect(o);
-  carrier.start(t); carrier.stop(t + dur + 0.05); wobble.start(t); wobble.stop(t + dur + 0.05);
-}
-function screech(pan = 0, gain = 1) {
-  const o = out({ gain: 0.25 * gain, pan, rev: 0.3 });
-  const f = rnd(220, 300);
-  voice(o, ctx.currentTime, { f0: f, f1: f * 1.4, dur: 0.6, formants: [[900, 6, 1], [2200, 8, 0.7]], vib: 11, vibDepth: 20, breath: 0.5, dist: true });
-}
-function roar(pan = 0) {
-  const o = out({ gain: 0.9, pan, rev: 0.7 });
-  const t = ctx.currentTime;
-  voice(o, t, { f0: 70, f1: 48, dur: 1.8, formants: [[350, 4, 1], [800, 5, 0.8], [1900, 6, 0.3]], vib: 4, vibDepth: 5, breath: 0.6, saw: 0.8, dist: true });
-  noise(o, { buf: brown, t, dur: 1.6, a: 0.2, peak: 0.6, type: 'lowpass', f: 300 });
+  voiceEnds.push(t+length);
 }
 
 // ---------- explosões ----------
@@ -466,25 +438,15 @@ export const sfx = {
   swing() { if (!ctx || throttle('slash', 50)) return; playSample('cloth', { gain: 0.27 }); whoosh(0, false); },
   hit(heavy = false) { if (!ctx || throttle('hit', 35)) return; playSample('body_impact', { gain: heavy ? 0.46 : 0.3, rate: 0.84 }); fleshHit(0, heavy); },
   crit() { if (!ctx) return; const o = out({ gain: 0.15 }); osc(o, { type: 'triangle', f: 1400, f2: 2200, dur: 0.08, peak: 0.6 }); },
-  zombie(dist = 10, pan = 0) { if (!ctx || throttle('groan', 450)) return; groan(dist, pan); },
-  zombieHurt(pan = 0, gain = 1) {
-    if (!ctx || throttle('zhurt', 140)) return;
-    if (playSample('zombie_hurt', { gain: 0.7 * gain, pan })) return;
-    zvoice(out({ gain: 0.45 * gain, pan, rev: 0.08 }), ctx.currentTime, { f: rnd(90, 115), dur: rnd(0.22, 0.32), contour: [1.1, 1.0, 0.75], fry: 42, vowel: 'e', syll: 1, noiseAmt: 0.4, bright: 2200 });
+  zombie(dist=10,pan=0,gain=1,info) {
+    if(dist<26) infected('moan',pan,Math.min(gain,(1-dist/26)**1.35),info??{distance:dist});
   },
-  zombieAttack(rank = 'normal', pan = 0, gain = 1) {
-    if (!ctx || throttle('zatk', 180)) return;
-    const big = rank === 'boss' || rank === 'miniboss';
-    if (playSample('zombie_attack', { gain: (big ? 0.9 : 0.68) * gain, pan, rate: big ? 0.76 : 1, rev: 0.08 })) return;
-    zvoice(out({ gain: (big ? 0.8 : 0.5) * gain, pan, rev: 0.12 }), ctx.currentTime, { f: big ? 55 : rnd(80, 100), dur: big ? 0.6 : 0.34, contour: [0.9, 1.2, 0.85], fry: 38, vowel: 'a', syll: 1, noiseAmt: 0.45, bright: big ? 1400 : 2000 });
+  zombieHurt(pan=0,gain=1,info) { infected('hurt',pan,gain,info); },
+  zombieAttack(rank='normal',pan=0,gain=1,info) {
+    infected('attack',pan,gain,info??{heavy:rank.includes('boss'),pitch:rank.includes('boss') ? .76:1});
   },
-  zombieDeath(rank = 'normal', pan = 0, gain = 1) {
-    if (!ctx || throttle('zdeath', 90)) return;
-    const big = rank === 'boss' || rank === 'miniboss';
-    if (playSample('zombie_death', { gain: (big ? 1 : 0.7) * gain, pan, rate: big ? 0.7 : 1, rev: 0.2 })) return;
-    const o = out({ gain: (big ? 0.9 : 0.5) * gain, pan, rev: 0.3 });
-    zvoice(o, ctx.currentTime, { f: big ? 50 : rnd(72, 88), dur: big ? 1.6 : rnd(0.7, 1.0), contour: [1.05, 0.9, 0.5], fry: 22, fryDepth: 0.9, vowel: 'o', syll: 1, noiseAmt: 0.35, bright: 1500 });
-    noise(o, { buf: pink, t: ctx.currentTime + 0.3, dur: 0.4, peak: 0.4, type: 'lowpass', f: 700, f2: 200, q: 8 }); // gorgolejo
+  zombieDeath(rank='normal',pan=0,gain=1,info) {
+    infected('fall',pan,gain,info??{heavy:rank.includes('boss'),pitch:rank.includes('boss') ? .76:1});
   },
   slice(heavy = false) {
     if (!ctx || throttle('slice', 45)) return;
@@ -528,13 +490,13 @@ export const sfx = {
     noise(o,{buf:pink, type:'bandpass', f:1900, f2:410, dur:.48, peak:.7});
     for (const f of [277,294,551]) osc(o,{ f, f2:f*.86, dur:.68, peak:.16, a:.024 });
   },
-  shuffle(dist = 5, pan = 0) {
+  shuffle(dist = 5, pan = 0, gain = 1, info = {}) {
     if (!ctx || throttle('shuffle', 160)) return;
-    if (playSample('step_suburb', { gain: 0.22 * Math.max(0, 1 - dist / 10), rate: 0.69, pan })) return;
-    const o = out({ pan, gain: 0.2 * Math.max(0.1, 1 - dist / 10) });
+    if (playSample('step_'+(amb?.kind || 'city'), { gain: .185 * gain * Math.max(0, 1 - dist / 10), rate: rnd(.66,.84), pan, cutoff:info.blocked?520:2800 })) return;
+    const o = out({ pan, gain: 0.13 * gain * Math.max(0.1, 1 - dist / 10) });
     noise(o, { buf: pink, dur: 0.22, a: 0.05, peak: 0.6, type: 'bandpass', f: 750, f2: 480, q: 1.5 });
   },
-  scream(pan = 0, gain = 1) { if (!ctx || throttle('scream', 700)) return; if (!playSample('zombie_attack', { gain: 0.66 * gain, pan, rate: 1.3, rev: 0.12 })) screech(pan, gain); },
+  scream(pan=0,gain=1,info) { infected('alert',pan,gain,info); },
   explode(pan = 0) { if (!ctx || throttle('boom', 60)) return; if (!playSample('blast', { gain: 1.08, pan, rev: 0.23 })) boom(1, pan); },
   pickup() {
     if (!ctx || throttle('pick', 80)) return;
@@ -602,7 +564,7 @@ export const sfx = {
     for (let i = 0; i < 6; i++) noise(o, { buf: pink, t: t + rnd(0, 0.6), dur: 0.15, peak: 0.6, type: 'bandpass', f: rnd(300, 900), f2: rnd(100, 300), q: 5 });
     voice(o, t, { f0: 90, f1: 40, dur: 1.4, formants: [[300, 4, 1], [700, 5, 0.6]], vib: 7, vibDepth: 10, breath: 0.3, dist: true });
   },
-  boss() { if (!ctx) return; if (!playSample('brute', { gain: 0.94, rev: 0.24 })) roar(0); },
+  boss() { if (!ctx) return; infected('alert',0,1,{heavy:true,pitch:.67}); },
   spit() {
     if (!ctx || throttle('spit', 120)) return;
     playSample('sword_hit', { gain: 0.37, rate: 1.38 });
@@ -621,22 +583,38 @@ function addWind(scene) {
   if (!buffer || scene.wind || scene.kind === 'menu') return;
   const source = ctx.createBufferSource();
   source.buffer = buffer; source.loop = true;
+  const hp=ctx.createBiquadFilter(),lp=ctx.createBiquadFilter();
+  hp.type='highpass';hp.frequency.value=110;hp.Q.value=.6;
+  lp.type='lowpass';lp.frequency.value=1450;lp.Q.value=.58;
   const volume = ctx.createGain(), t = ctx.currentTime;
   volume.gain.setValueAtTime(0, t);
-  volume.gain.linearRampToValueAtTime(scene.kind === 'port' ? 0.21 : scene.kind === 'camp' ? 0.08 : 0.14, t + 1.2);
-  source.connect(volume); volume.connect(scene.bus);
+  const strength={port:.066,city:.041,military:.045,suburb:.033,camp:.018}[scene.kind]??.035;
+  volume.gain.linearRampToValueAtTime(strength,t+3);
+  source.connect(hp);hp.connect(lp);lp.connect(volume);volume.connect(scene.bus);
   source.start(t, Math.random() * buffer.duration);
   scene.wind = source; scene.nodes.push(source);
+}
+// A entrada em abrigos muda apenas os sons externos, preservando os efeitos e a música.
+export function setShelter(cover,daylight) {
+  if(!amb || !ctx) return;
+  amb.daylight=daylight;
+  if(Math.abs(cover-amb.cover)<.02) return;
+  amb.cover=cover;
+  amb.filter.frequency.setTargetAtTime(10500*Math.pow(.065,cover),ctx.currentTime,.19);
+  amb.outside.gain.setTargetAtTime(1-cover*.88,ctx.currentTime,.23);
 }
 export function startAmbience(kind) {
   if (!ctx) { pendingAmb = kind; return; }
   if (amb && amb.kind === kind) return;
   stopAmbience();
+  voiceEnds.length=0; voiceReady.clear();
   const t = ctx.currentTime;
   const bus = ctx.createGain();
   bus.gain.setValueAtTime(0.0001, t);
   bus.gain.linearRampToValueAtTime(1, t + 2.5);
-  bus.connect(ambBus);
+  const filter=ctx.createBiquadFilter(),outside=ctx.createGain();
+  filter.type='lowpass';filter.Q.value=.65;filter.frequency.value=10500;
+  bus.connect(filter);filter.connect(outside);outside.connect(ambBus);
   const nodes = [];
   const loop = (buf, filterType, f, q, gain) => {
     const s = ctx.createBufferSource(); s.buffer = buf; s.loop = true;
@@ -654,13 +632,7 @@ export function startAmbience(kind) {
     if (offset !== undefined) target.value = offset;
     o.start(t); nodes.push(o);
   };
-  // vento (sempre)
-  const wind = loop(brown, 'bandpass', 500, 0.8, kind === 'camp' ? 0.25 : 0.45);
-  lfo(wind.fl.frequency, 0.06, 260, 520);
-  lfo(wind.g.gain, 0.11, 0.18, kind === 'camp' ? 0.25 : 0.42);
-  const hiss = loop(pink, 'highpass', 4000, 0.5, 0.025);
-  lfo(hiss.g.gain, 0.09, 0.02, 0.03);
-
+  // Uma única gravação de vento, sem ruído sintetizado sobreposto.
   // drone de tensão
   if (kind === 'menu') {
     const dg = ctx.createGain(); dg.gain.value = 0.045;
@@ -676,7 +648,7 @@ export function startAmbience(kind) {
   }
   // fogueira
   if (kind === 'camp') {
-    loop(brown, 'lowpass', 380, 0.7, 0.35);
+    loop(brown, 'lowpass', 380, 0.7, 0.092);
   }
 
   // eventos aleatórios distantes
@@ -704,37 +676,36 @@ export function startAmbience(kind) {
   };
   if (kind === 'camp') {
     schedule(() => { const o = far(0.25, 0.05); for (let i = 0; i < 1 + Math.random() * 4; i++) noise(o, { t: ctx.currentTime + rnd(0, 0.3), dur: rnd(0.01, 0.03), peak: rnd(0.3, 1), type: 'bandpass', f: rnd(1500, 4500), q: 2 }); }, 0.15, 0.6);
-    schedule(() => groanFar(far(0.08)), 12, 25);
+    schedule(() => playSample('zombie_say',{bus:far(.048),cutoff:670,rate:.87,release:.24}), 23, 44);
     schedule(() => owl(far(0.12)), 15, 30);
   } else {
-    schedule(() => crow(far(0.14)), 9, 20);
-    schedule(() => creak(far(0.12)), 10, 22);
-    schedule(() => distantShot(far(0.18)), 18, 40);
-    if (kind === 'port') schedule(() => horn(far(0.18)), 25, 50);
-    if (kind === 'military') schedule(() => siren(far(0.06)), 30, 60);
-    if (kind === 'suburb') schedule(() => dog(far(0.12)), 14, 28);
+    schedule(() => {
+      if (amb.daylight>.32) crow(far(.085));
+      else if (kind==='suburb') owl(far(.048));
+    }, 17, 36);
+    schedule(() => creak(far(kind==='port' ? .105:.073)), 14, 31);
+    schedule(() => distantShot(far(.1)), 27, 55);
+    if (kind === 'port') schedule(() => horn(far(.092)), 32, 59);
+    if (kind === 'military') schedule(() => siren(far(.035)), 38, 68);
+    if (kind === 'suburb') schedule(() => playSample('latch',{bus:far(.068),rate:.68,cutoff:1250}), 24, 43);
   }
-  amb = { kind, bus, nodes, timers };
+  amb = { kind, bus, nodes, timers, outside, filter, cover:0, daylight:1 };
   addWind(amb);
 }
 
 export function stopAmbience() {
   if (!amb || !ctx) { pendingAmb = null; return; }
-  const { bus, nodes, timers } = amb;
+  const { bus, nodes, timers, outside } = amb;
   amb = null;
   timers.forEach(clearTimeout);
   const t = ctx.currentTime;
   bus.gain.cancelScheduledValues(t);
   bus.gain.setValueAtTime(bus.gain.value, t);
   bus.gain.linearRampToValueAtTime(0.0001, t + 1.2);
-  setTimeout(() => { nodes.forEach((n) => { try { n.stop(); } catch {} }); bus.disconnect(); }, 1400);
+  setTimeout(() => { nodes.forEach((n) => { try { n.stop(); } catch {} }); bus.disconnect(); outside.disconnect(); }, 1400);
 }
 
 // eventos sonoros distantes
-function groanFar(o) {
-  const f = rnd(70, 110);
-  voice(o, ctx.currentTime, { f0: f, f1: f * 0.75, dur: rnd(1.2, 2.2), formants: [[450, 5, 1], [1000, 6, 0.5]], vib: 4, vibDepth: 6, breath: 0.2 });
-}
 function crow(o) {
   if (playSample('bird', { bus: o })) return;
   const n = 1 + Math.floor(Math.random() * 3);
@@ -772,10 +743,6 @@ function siren(o) {
   for (let i = 1; i <= 4; i++) s.frequency.linearRampToValueAtTime(i % 2 ? 900 : 500, t + i * 1.2);
   const g = ctx.createGain(); env(g, t, 0.5, 0.4, 4.5, 'lin');
   s.connect(g); g.connect(o); s.start(t); s.stop(t + 5.2);
-}
-function dog(o) {
-  const t = ctx.currentTime;
-  voice(o, t, { f0: 550, f1: 750, dur: 1.4, formants: [[800, 5, 1], [1600, 6, 0.4]], vib: 5, vibDepth: 12, breath: 0.1, saw: 0.4 });
 }
 function owl(o) {
   const t = ctx.currentTime;

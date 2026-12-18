@@ -355,6 +355,11 @@ export class Coop {
         this.zmap.set(nid, zb); g.zombies.push(zb);
         if (rank === 'boss') g.boss = zb;
       }
+      if(zb.netT && !zb.dead && !(fl & 8)){
+        if((fl & 1) && !zb.windup) zb.playVoice('zombieAttack',zb.rank);
+        else if((fl & 32) && !zb.aggro && zb.type==='corredor') zb.playVoice('scream');
+        else if(hpk < Math.round(zb.hp/zb.maxHp*1000)) zb.playVoice('zombieHurt');
+      }
       zb.netT = { x, z, f };
       zb.hp = (hpk / 1000) * zb.maxHp;
       zb.windup = fl & 1 ? 0.2 : 0;

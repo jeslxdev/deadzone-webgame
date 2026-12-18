@@ -9,6 +9,7 @@
 //  · cerca de alambrado com arame farpado, varal de lâmpadas
 //  · ruínas com janelas ao fundo, na neblina, e céu estrelado
 // ============================================================
+import { makeSky } from './sky.js';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { lowPower } from './device.js';
@@ -187,20 +188,10 @@ function drumGeo() { const g = new THREE.BoxGeometry(0.58, 0.88, 0.58); g.transl
 export function buildCampScene() {
   const scene = new THREE.Scene();
   const fogCol = 0x1b2130;
-  // Céu como cúpula (passa pela mesma curva de tom que a neblina): o horizonte
-  // tem exatamente a cor da neblina e as silhuetas se fundem nele, sem "blocos escuros".
-  scene.background = new THREE.Color(0x05060a);
-  {
-    const skyTex = canvasTex('nightSkyDome', 256, (g, s) => {
-      const gr = g.createLinearGradient(0, 0, 0, s);
-      gr.addColorStop(0, '#05060a'); gr.addColorStop(0.3, '#0a0d14'); gr.addColorStop(0.47, '#1b2130'); gr.addColorStop(1, '#1b2130');
-      g.fillStyle = gr; g.fillRect(0, 0, s, s);
-    });
-    const dome = new THREE.Mesh(new THREE.SphereGeometry(110, 32, 16), new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false, depthWrite: false }));
-    dome.renderOrder = -10;
-    scene.add(dome);
-  }
+  scene.background = new THREE.Color(fogCol);
   scene.fog = new THREE.FogExp2(fogCol, 0.036);
+  const sky=makeSky(scene,'camp');
+  sky.update(0,true);
   scene.userData.envIntensity = 0.12;
   const disposables = [];
   const track = (x) => { disposables.push(x); return x; };
@@ -441,20 +432,13 @@ export function buildCampScene() {
     }
   }
 
-  // ----- céu estrelado -----
-  {
-    const N = 700, pos = new Float32Array(N * 3);
-    for (let i = 0; i < N; i++) { const a = Math.random() * 6.28, e = 0.15 + Math.random() * 1.2, r = 90; pos[i * 3] = Math.cos(a) * Math.cos(e) * r; pos[i * 3 + 1] = Math.sin(e) * r; pos[i * 3 + 2] = Math.sin(a) * Math.cos(e) * r; }
-    const sg = track(new THREE.BufferGeometry()); sg.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    scene.add(new THREE.Points(sg, track(new THREE.PointsMaterial({ color: 0xc8d0e0, size: 0.35, sizeAttenuation: true, fog: false, transparent: true, opacity: 0.8 }))));
-  }
-
   let t = 0;
   const sparkPos = sparkGeo.attributes.position;
   return {
     scene, fire,
     update(dt) {
       t += dt;
+      sky.update(t,true);
       const f = 0.82 + Math.sin(t * 11) * 0.07 + Math.sin(t * 27 + 1.3) * 0.05 + Math.sin(t * 4.1) * 0.06;
       fire.intensity = 30 * f;
       fire.position.x = Math.sin(t * 7) * 0.05; fire.position.z = Math.cos(t * 5) * 0.05;
@@ -489,6 +473,7 @@ export function buildCampScene() {
       }
     },
     dispose() {
+      sky.dispose();
       for (const d of disposables) d.dispose?.();
       scene.traverse((o) => { if (o.geometry && !disposables.includes(o.geometry)) o.geometry.dispose(); });
     },

@@ -23,15 +23,16 @@ export function makeMist(scene) {
   scene.add(fog);
   const layer = new THREE.Object3D();
   return {
-    update(p,time,light) {
-      mat.opacity = .05 + .22*(1-light);
+    update(p,time,light,cover,dusk,fps) {
+      mat.opacity = (.032 + .065*(1-light) + .055*dusk)*(1-.96*cover);
+      mat.color.setHex(0x8295ad).lerp(scene.fog.color,.4);
       const ox = Math.floor((p.x - time*.48)/11), oz = Math.floor(p.z/9);
       let index = 0;
       for (let i=ox-2;i<=ox+3;i++) for (let j=oz-2;j<=oz+3;j++) {
         const phase = i*17+j*43;
         layer.position.set(i*11+time*.48+Math.sin(phase)*4,.3+.19*Math.sin(time*.51+phase),j*9+3*Math.cos(phase));
-        layer.rotation.set(-Math.PI/2,.025,Math.sin(phase)*.6);
-        layer.scale.set(21+4*Math.cos(phase),8+2*Math.sin(phase),1);
+        layer.rotation.set(fps ? -.23 : -Math.PI/2,fps ? phase : .025,fps ? .013 : Math.sin(phase)*.6,'YXZ');
+        layer.scale.set(21+4*Math.cos(phase),fps ? 2.2 : 8+2*Math.sin(phase),1);
         layer.updateMatrix();
         fog.setMatrixAt(index++,layer.matrix);
       }

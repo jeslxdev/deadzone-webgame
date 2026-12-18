@@ -28,6 +28,10 @@ export class Zombie {
     this.game = game;
     this.type = type;
     this.rank = rank;
+    const heavy=rank.includes('boss') || type==='brutamontes';
+    const tone=heavy ? .76:({corredor:1.1,cuspidor:1.04,explosivo:.89}[type]??.97);
+    this.vocal={heavy,pitch:tone*rand(.94,1.06),distance:0,blocked:false};
+    this.nextMoan=0;
     const T = (this.T = ZOMBIE_TYPES[type]);
     const R = (this.R = RANKS[rank]);
     const lvl = game.mapDef.level;
@@ -105,9 +109,15 @@ export class Zombie {
     const dx = this.pos.x - listener.x, dz = this.pos.z - listener.z;
     const distance = Math.hypot(dx, dz);
     if (distance >= 26) return;
+    if(event==='zombie' && this.game.time<this.nextMoan) return;
+    if(event==='zombie')this.nextMoan=this.game.time+rand(5,10);
+    const vocal=this.vocal;
+    vocal.distance=distance;
+    vocal.blocked=distance>1.25 && !this.game.world.clearPath(listener,this.pos,1.36,.18);
     const right = this.game.camera.matrixWorld.elements;
     const pan = (right[0] * dx + right[2] * dz) / Math.max(4, distance);
-    sfx[event](...args, pan, 1 - distance / 26);
+    const level=(1-distance/26)**1.35;
+    sfx[event](...args,pan,level,vocal);
   }
 
   wake() {
@@ -310,7 +320,7 @@ export class Zombie {
             } else [mx, mz] = this.pathTo(dist, dx, dz);
           }
         }
-        if (Math.random() < dt * 0.12 && dist < 26) this.playVoice('zombie', dist);
+        if (Math.random() < dt * 0.076 && dist < 23) this.playVoice('zombie', dist);
       } else if (tracks && this.search) {
         [mx,mz] = investigate(this,g);
         speed *= .72;
