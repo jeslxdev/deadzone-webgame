@@ -1,0 +1,36 @@
+name: Zona Morta | Blender
+on:
+  push:
+    branches: [modelagem/blender-deadzone]
+permissions:
+  contents: read
+jobs:
+  cenario:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Preparar Blender
+        run: python -m pip install --disable-pip-version-check -q bpy==4.3.0 "numpy<2"
+      - name: Modelar posto de controle
+        run: |
+          python art/deadzone.py
+          python - <<'PY'
+          import base64, pathlib
+          encoded = base64.b64encode(pathlib.Path('js/salvageData.js').read_bytes()).decode()
+          for i in range(0,len(encoded),2048):
+              print('GEOMETRY', i, encoded[i:i+2048])
+          PY
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Deadzone-Blender
+          path: Deadzone.blend
+          if-no-files-found: error
