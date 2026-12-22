@@ -136,3 +136,7 @@ Os zumbis e bosses também podem usar modelos `.glb` rigados e animados do Meshy
 ## Licença
 
 Copyright (c) 2026 jeslxdev. Todos os direitos reservados. Veja [LICENSE](LICENSE): o código pode ser visualizado para estudo pessoal, mas cópia, modificação, distribuição, hospedagem ou uso comercial exigem autorização prévia e por escrito do autor. Componentes de terceiros (three.js, fontes, pacotes npm) seguem suas próprias licenças.
+
+## Peças de cenário no Blender
+
+A oficina e a cena animada Ponto de controle estão em `Deadzone.blend`. Para reconstruir as malhas em `js/salvageData.js`, rode `blender -b --factory-startup --python-exit-code 1 -P art/deadzone.py` na raiz do projeto com Blender 4.3. O servidor usa as malhas já exportadas. Os veículos queimados, as barreiras e as bombas usam as mesmas dimensões de colisão da geração original. Os veículos de saque mantêm o modelo interativo.

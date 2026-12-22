@@ -1,6 +1,7 @@
+import { salvage } from './salvage.js';
 // ============================================================
 //  ACAMPAMENTO — cena realista usada no menu principal e no hub
-//  Tudo procedural (sem modelos externos):
+//  Cenário procedural com peças de campo do Blender:
 //  · chão de terra com relevo, grama, área queimada perto do fogo
 //  · fogueira: pedras, lenha em pirâmide, brasas, chamas animadas,
 //    faíscas e fumaça
@@ -251,6 +252,15 @@ export function buildCampScene() {
     const glow=track(new THREE.MeshStandardMaterial({color:0xffdc9f,emissive:0xffbd6c,emissiveIntensity:1.2}));
     add(track(new THREE.BoxGeometry(0.16,0.12,0.16)),glow,x,0.56,z,0,false);
   }
+  // Shared with the field base. Clone for the camp's independent lifetime.
+  const field = track(new THREE.MeshStandardMaterial({vertexColors:true,roughness:.74,metalness:.19}));
+  add(track(salvage("gerador").clone()),field,1.92,.01,-1.65,-.58);
+  add(track(new THREE.CylinderGeometry(.114,.174,2.72,8)),frame,1.68,1.36,-5.47);
+  for(const sign of [-1,1]){
+    const strut=add(track(new THREE.BoxGeometry(.073,1.97,.073)),frame,1.68+sign*.42,.903,-5.47);
+    strut.rotation.z=sign*.448;
+  }
+  const dish=add(track(salvage("radar").clone()),field,1.68,2.72,-5.47);
   // tufos de grama (instâncias), longe da fogueira e das barracas
   {
     const blade = new THREE.ConeGeometry(0.035, 0.42, 3); blade.translate(0, 0.21, 0);
@@ -439,6 +449,7 @@ export function buildCampScene() {
     update(dt) {
       t += dt;
       sky.update(t,true);
+      dish.rotation.y=t*.53;
       const f = 0.82 + Math.sin(t * 11) * 0.07 + Math.sin(t * 27 + 1.3) * 0.05 + Math.sin(t * 4.1) * 0.06;
       fire.intensity = 30 * f;
       fire.position.x = Math.sin(t * 7) * 0.05; fire.position.z = Math.cos(t * 5) * 0.05;

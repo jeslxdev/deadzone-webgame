@@ -1,3 +1,4 @@
+import { respirator } from './salvage.js';
 import { perceive, investigate } from './disturbances.js';
 // ============================================================
 //  ZUMBIS — tipos, ranks (normal/elite/mini-boss/boss), IA
@@ -80,6 +81,8 @@ export class Zombie {
       this.variant = opts.variant ?? Math.floor(Math.random() * ZOMBIE_VARIANTS);
       rig = buildHumanoid(zombieAppearance(type, this.variant), { zombie: true, shadows: big });
       this.extras = decorateZombie(rig, type);
+      if (rig.blocky && (type==='blindado' || (type==='andarilho' && this.variant===3)))
+        respirator(rig);
     }
     this.rig = rig;
     rig.root.scale.setScalar(R.scale);

@@ -1,3 +1,4 @@
+import { streetKit } from './salvage.js';
 // ============================================================
 //  MUNDO — geração procedural de mapas apocalípticos
 //  Quarteirões, ruas, ruínas saqueáveis, ninhos de zumbi,
@@ -247,6 +248,7 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
   const lampSpots = [], workingLamps=[];
   const group = new THREE.Group();
   scene.add(group);
+  const kit = streetKit(group);
 
   // ----- helpers -----
   const addCollider = (minX, minZ, maxX, maxZ, h = 3) => colliders.push({ minX, minZ, maxX, maxZ, h });
@@ -378,10 +380,10 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
   function car(x, z, rotY, lootable) {
     if (lootable) { addContainer('carro', x, z, rotY); return; }
     // carcaça queimada (só cenário + colisão)
-    const burnt = 0x2a2522;
-    const g1 = new THREE.BoxGeometry(2.0, 0.62, 4.2); colorize(g1, burnt, 0.3, r); g1.rotateY(rotY); g1.translate(x, 0.6, z); plainGeos.push(g1);
-    const g2 = carCabinGeo.clone(); colorize(g2, 0x1a1816, 0.2, r); g2.translate(0, 0, -0.2); g2.rotateY(rotY); g2.translate(x, 1.15, z); plainGeos.push(g2);
-    for (const [wx, wz] of [[-0.92, 1.3], [0.92, 1.3], [-0.92, -1.3], [0.92, -1.3]]) { const wg = new THREE.CylinderGeometry(.3,.3,.28,9).rotateZ(Math.PI/2); colorize(wg, 0x121110, 0.2, r); wg.translate(wx, 0.3, wz); wg.rotateY(rotY); wg.translate(x, 0, z); plainGeos.push(wg); }
+    // Preserve the six tint rolls of the former body, cabin and four wheels:
+    // the same co-op seed must keep producing the same loot and streets.
+    for (let i=0;i<6;i++) r();
+    kit.place("sucata",x,z,rotY);
     const along = Math.abs(Math.sin(rotY)) > 0.7;
     const hw = along ? 2.1 : 1, hd = along ? 1 : 2.1;
     addCollider(x - hw, z - hd, x + hw, z + hd, 1.4);
@@ -524,7 +526,12 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
       addPlain(13.2, 0.5, 8.2, cx, 4.2, cz, 0xa02020, { jitter: 0.05 });
       for (const [dx, dz] of [[-5.5, -3], [5.5, -3], [-5.5, 3], [5.5, 3]]) addPlain(0.5, 4.2, 0.5, cx + dx, 2.1, cz + dz, 0xaaaaaa, { collide: true });
       plainBuilding(canopy);
-      for (let i = -1; i <= 1; i++) addPlain(0.8, 1.5, 0.5, cx + i * 3.5, 0.75, cz, 0x8a2020, { collide: true });
+      for (let i=-1;i<=1;i++) {
+        const px=cx+i*3.5;
+        r(); // existing colour variation
+        kit.place("bomba",px,cz);
+        addCollider(px-.4,cz-.25,px+.4,cz+.25,1.5);
+      }
       addBuilding(cx, z0 + B - 4, 10, 5, 3.6, pick(col.building, r));
       addContainer('armario', cx - 3, z0 + B - 7.2);
       addContainer('caixa', cx + 3.5, z0 + B - 7.2);
@@ -743,6 +750,12 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
     builders[t](x0, z0);
   }
 
+  function barricade(x,z,across){
+    r(); // same random consumption as addPlain
+    kit.place("bloqueio",x,z,across?Math.PI/2:0);
+    const w=across?.3:1.75,d=across?1.75:.3;
+    addCollider(x-w,z-d,x+w,z+d,1);
+  }
   // ----- ruas: carros, barricadas, postes -----
   for (let k = 0; k <= N; k++) {
     const rx = -half + k * P;
@@ -750,12 +763,12 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
       const z0 = -half + ROAD + j * P;
       // rua vertical (ao longo de z)
       if (r() < 0.55) car(rx + (r() < 0.5 ? 2 : 6), z0 + rand(4, B - 4, r), rand(-0.25, 0.25, r), r() < 0.45);
-      if (r() < 0.18) { const z = z0 + rand(6, B - 6, r); addPlain(3.5, 1, 0.6, rx + 2.5, 0.5, z, 0x9a968e, { collide: true }); }
+      if (r() < 0.18) { const z = z0 + rand(6, B - 6, r); barricade(rx+2.5,z,false); }
       lampSpots.push({ x: rx + 0.6, z: z0 + B / 2 });
       // rua horizontal (ao longo de x)
       const x0 = -half + ROAD + j * P;
       if (r() < 0.55) car(x0 + rand(4, B - 4, r), rx + (r() < 0.5 ? 2 : 6), Math.PI / 2 + rand(-0.25, 0.25, r), r() < 0.45);
-      if (r() < 0.18) { const x = x0 + rand(6, B - 6, r); addPlain(0.6, 1, 3.5, x, 0.5, rx + 5.5, 0x9a968e, { collide: true }); }
+      if (r() < 0.18) { const x = x0 + rand(6, B - 6, r); barricade(x,rx+5.5,true); }
       if (r() < 0.3) rubble(x0 + rand(3, B - 3, r), rx + rand(1, 7, r), 4, 1.2);
     }
   }
@@ -1230,6 +1243,8 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
     }
   }
 
+  kit.place("gerador",safe.x-2.3,safe.z-8.4);
+  kit.finish(safe);
   // ----- malhas estáticas agrupadas -----
   const facadeMat = new THREE.MeshStandardMaterial({ map: facadeTex, emissiveMap: facadeEmi, emissive: 0xffffff, emissiveIntensity: 0.6, vertexColors: true, roughness: 0.9 });
   const plainMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92 });
@@ -1566,6 +1581,7 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
   }
   function update(dt,playerPos=safe) {
     time += dt;
+    kit.update(time,playerPos);
     for (const f of fires) {
       const fl = 0.8 + Math.sin(time * 13 + f.ph) * 0.12 + Math.sin(time * 27 + f.ph * 2) * 0.08;
       f.flame.update(time + f.ph, dt);
@@ -1592,6 +1608,7 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
 
   function dispose() {
     scene.remove(group);
+    kit.dispose();
     group.traverse((o) => {
       if (o.isMesh) {
         if (o.geometry && !o.userData.sharedTrim && !geoShared(o.geometry)) o.geometry.dispose();

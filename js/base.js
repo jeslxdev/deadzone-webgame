@@ -366,8 +366,7 @@ export function buildSafeBase({ group, addCollider, cx, cz, hs = 10.5, rand = Ma
   for (const [x, z] of [[-9.5, -0.5], [-9.15, -0.5]]) K.box('red', 0.3, 0.45, 0.18, x, 0.23, z);
 
   // ---------- gerador + cabo, mesa com rádio, mastro com bandeira (fundo) ----------
-  K.box('generator', 1.1, 0.75, 0.72, -2.3, 0.46, -8.4); K.box('dark', 1.2, 0.1, 0.8, -2.3, 0.05, -8.4);
-  K.box('dark', 0.08, 0.5, 0.08, -2.75, 1.0, -8.55); K.box('dark', 0.14, 0.06, 0.14, -2.75, 1.27, -8.55); // escapamento
+  // The detailed generator uses the world street kit and this original collider.
   col(-2.9, -8.8, -1.7, -8.0, 0.85);
   // mesa
   K.box('planks', 1.7, 0.08, 0.85, 2.5, 0.82, -8.4);
