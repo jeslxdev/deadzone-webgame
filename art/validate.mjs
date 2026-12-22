@@ -10,10 +10,13 @@ const imports=index.match(/<script type="importmap">[\s\S]*?<\/script>/)[0]
   .replaceAll('https://cdn.jsdelivr.net/npm/three@0.170.0/','/vendor/three/');
 try {
   const page=await browser.newPage({viewport:{width:840,height:510}});
+  page.on("response",r=>{if(r.status()>=400 && r.url().includes(".js"))console.log("ERROR",r.status(),r.url())});
+  page.on("requestfailed",r=>console.log("REQUEST",r.url().slice(0,120),r.failure()?.errorText));
   page.on('pageerror',e=>{console.log('ERROR',e.message);errors.push(e.message)});
   page.on('console',m=>{if(m.type()==='error' && /THREE|WebGL|shader/i.test(m.text()))errors.push(m.text())});
   await page.goto(host,{waitUntil:'domcontentloaded'});
   await page.waitForFunction(()=>document.querySelector('#loading').classList.contains('hidden'));
+  await page.evaluate(()=>import('./js/main.js').then(()=>true));
   await page.route('**/preview.html',route=>route.fulfill({
     contentType:'text/html',body:'<!doctype html>'+imports+'<body style="margin:0"><canvas id="gl"></canvas></body>'}));
   for(const zone of ['acampamento','centro','suburbio','porto','militar']){

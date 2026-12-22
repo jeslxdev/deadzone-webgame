@@ -31,6 +31,22 @@ jobs:
           path: Deadzone.blend
           if-no-files-found: error
       - run: npm ci --ignore-scripts
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Deadzone-Jogo
+          path: |
+            index.html
+            js/
+            assets/
+            css/
+            sounds/
+            models/
+            package.json
+            package-lock.json
+            server.js
+            authority.js
+            LICENSE
+            README.md
       - name: Validar os mapas e capturar cenas
         run: |
           npm install --ignore-scripts --no-save --package-lock=false playwright-core@1.55.0

@@ -1,4 +1,4 @@
-import { salvage } from './salvage.js';
+import { salvage, exhaust } from './salvage.js';
 // ============================================================
 //  ACAMPAMENTO — cena realista usada no menu principal e no hub
 //  Cenário procedural com peças de campo do Blender:
@@ -260,6 +260,7 @@ export function buildCampScene() {
     const strut=add(track(new THREE.BoxGeometry(.073,1.97,.073)),frame,1.68+sign*.42,.903,-5.47);
     strut.rotation.z=sign*.448;
   }
+  const fumes=track(exhaust(scene,[[1.62,1.25,-2.024,.58]]));
   const dish=add(track(salvage("radar").clone()),field,1.68,2.72,-5.47);
   // tufos de grama (instâncias), longe da fogueira e das barracas
   {
@@ -450,6 +451,7 @@ export function buildCampScene() {
       t += dt;
       sky.update(t,true);
       dish.rotation.y=t*.53;
+      fumes.update(t);
       const f = 0.82 + Math.sin(t * 11) * 0.07 + Math.sin(t * 27 + 1.3) * 0.05 + Math.sin(t * 4.1) * 0.06;
       fire.intensity = 30 * f;
       fire.position.x = Math.sin(t * 7) * 0.05; fire.position.z = Math.cos(t * 5) * 0.05;
