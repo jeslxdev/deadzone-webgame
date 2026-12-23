@@ -12,6 +12,7 @@
 //  Personagem olha para +Z. Lado direito do personagem = -X.
 // ============================================================
 import * as THREE from 'three';
+import { hasHuman, buildModeledHuman } from './humans.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { WEAPONS, RARITIES } from './data.js';
 import { mulberry32, pick } from './util.js';
@@ -901,6 +902,7 @@ function buildBlockyHumanoid(ap, opts = {}) {
 let blockyEyeGeo = null;
 
 export function buildHumanoid(ap, opts = {}) {
+  if (!opts.round && !opts.blocky && hasHuman(ap, !!opts.zombie)) return buildModeledHuman(ap, opts, { glowMat, ...HUMANOID_API });
   if (!opts.round) return buildBlockyHumanoid(ap, opts);
   reliefTextures();
   const zombie = !!opts.zombie;

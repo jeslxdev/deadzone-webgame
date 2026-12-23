@@ -16,6 +16,7 @@ import { makeFlames, makeFirePit, asphaltBump } from './camp.js';
 import { PIX, facadePix } from './pixtex.js';
 import { buildSafeBase } from './base.js';
 import { nestMesh, motherSpire, shieldMesh } from './nest.js';
+import { scenery, propGeometry, propMaterial, cloneSurface, withConcrete, withAsphalt, facadeMaterial, roofMaterial } from './scenery.js';
 
 const P = 34, ROAD = 8, BLOCK = P - ROAD;
 const CELL = 1;
@@ -57,7 +58,7 @@ const darkCache = new Map();
 function darkVersion(m) {
   if (Array.isArray(m)) return m.map(darkVersion); // caixas com material por face (carro)
   let d = darkCache.get(m);
-  if (!d) { d = m.clone(); d.color = m.color.clone().multiplyScalar(0.35); d.emissiveIntensity = 0; addOcclusion(d); darkCache.set(m, d); }
+  if (!d) { d = cloneSurface(m); d.color = m.color.clone().multiplyScalar(0.35); d.emissiveIntensity = 0; addOcclusion(d); darkCache.set(m, d); }
   return d;
 }
 const CM = {};
@@ -142,7 +143,23 @@ function containerTrim(type) {
   return geometry;
 }
 
+// Recipientes modelados: uma malha por recipiente, com a geometria compartilhada por tipo e cor.
+const LOOT_SIZE = { lixeira: [2, 1.1, 1.2], caixa: [1, 1, 1], armario: [1, 0.6, 2], carro: [2, 4.2, 1.6], militar: [1.6, 1, 0.8], cofre: [1, 1, 1.2], tesouro: [1.6, 1.1, 1] };
+const lootGeos = new Map();
+let treasureMat = null;
+function modeledContainer(type, r) {
+  const tint = type === 'carro' ? pick(CAR_COLORS, r) : null, key = type + ':' + tint;
+  if (!lootGeos.has(key)) lootGeos.set(key, propGeometry(type, { tint: tint && new THREE.Color(tint).multiplyScalar(1.5) }));
+  if (type === 'tesouro' && !treasureMat) { treasureMat = cloneSurface(propMaterial()); treasureMat.emissive.set(0x7a3aff); treasureMat.emissiveMap = scenery.map; treasureMat.emissiveIntensity = 0.7; }
+  const g = new THREE.Group(), m = m3(lootGeos.get(key), type === 'tesouro' ? treasureMat : propMaterial(), 0, 0, 0);
+  m.userData.sharedTrim = true;
+  g.add(m);
+  const [w, d, h] = LOOT_SIZE[type];
+  return { g, w, d, h };
+}
+
 function containerMesh(type, r) {
+  if (scenery.ready) return modeledContainer(type, r);
   const M = cmats();
   const g = new THREE.Group();
   let w = 1, d = 1, h = 1;
@@ -217,9 +234,18 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
     const tiles=burnt?0x403833:[0x784331,0x50574f,0x4d525b,0x695346][v%4];
     detailBox(w+.36,.15,d+.36,x,h,z,0x443e36);
     const a=.39, length=(d/2+.21)/Math.cos(a), rise=Math.tan(a)*(d/2+.21);
+    const tileGeos=[];
     for(const s of [-1,1]){
+      if(scenery.ready){
+        const slope=new THREE.PlaneGeometry(w+.6,length+.12), uv=slope.attributes.uv;
+        for(let i=0;i<uv.count;i++)uv.setXY(i,uv.getX(i)*(w+.6)/2.4,uv.getY(i)*(length+.12)/2.4);
+        colorize(slope,new THREE.Color(tiles).multiplyScalar(2.1));
+        slope.rotateX(-Math.PI/2);if(s<0)slope.rotateY(Math.PI);
+        slope.rotateX(s*a);slope.translate(x,h+.245+rise/2,z+s*(d/2+.21)/2);
+        tileGeos.push(slope);
+      }
       detailBox(w+.48,.16,length,x,h+.14+rise/2,z+s*(d/2+.21)/2,tiles,{rotX:s*a});
-      for(let i=1;i<7;i++)detailBox(w+.49,.055,.08,x,h+.226+rise*(1-i/7),
+      for(let i=1;i<7&&!scenery.ready;i++)detailBox(w+.49,.055,.08,x,h+.226+rise*(1-i/7),
         z+s*(d/2+.21)*i/7,darkerHex(tiles),{rotX:s*a});
     }
     const gable=new THREE.CylinderGeometry(d/2,d/2,w,3,1,false,Math.PI/2);
@@ -239,9 +265,25 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
     plainBuilding(first);
     const cover=fadeBuildings.at(-1);
     cover.home={x,z,w,d};
+    cover.tiles=tileGeos;
     return cover;
   }
   const colliders = [];
+  // ----- objetos modelados (scenery.js) -----
+  // modeled() executa o desenho simples (que também cria colisores e consome a
+  // sequência aleatória do mapa), descarta as formas e põe o modelo no lugar.
+  const propGeos = [];
+  const steelTint = (c) => new THREE.Color(c).lerp(new THREE.Color(0x9a9a94), 0.22).multiplyScalar(1.5); // tinta desbotada dos contêineres
+  const look = mulberry32(seed ^ 0x51ab37); // variação só visual: não mexe no layout
+  const prop = (name, x, y, z, opts = {}) => (opts.into || propGeos).push(propGeometry(name, { ...opts, x, y, z }));
+  function modeled(simple, place) {
+    if (!scenery.ready) return simple();
+    const first = plainGeos.length;
+    const out = simple();
+    plainGeos.splice(first).forEach((g) => g.dispose());
+    place(out);
+    return out;
+  }
   const containerSpecs = [];
   const fireSpots = [];
   const lampSpots = [], workingLamps=[];
@@ -270,25 +312,34 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
   function plainBuilding(start) {
     fadeBuildings.push({ geometry: mergeParts(plainGeos.splice(start)), plain: true });
   }
-  function addBuilding(cx, cz, w, d, h, color, collide = true) {
+  function addBuilding(cx, cz, w, d, h, color, collide = true, opts = {}) {
     const g = new THREE.BoxGeometry(w, h, d);
     facadeUV(g, w, h, d, randi(0, 3, r) * 0.25);
     colorize(g, color, 0.2, r);
     g.translate(cx, h / 2, cz);
     occluderGeos.push(g);
-    const building = { geometry: g, x: cx, z: cz, w, d, h };
+    const building = { geometry: g, x: cx, z: cz, w, d, h, props: [], face: opts.face || (theme === 'port' || theme === 'military' ? 'galpao' : (Math.abs(Math.round(cx * 7 + cz * 13)) % 5 < 3 ? 'tijolo' : 'concreto')) };
+    const wallZ = cz + d / 2, roofY = h + 0.08;
     fadeBuildings.push(building);
     const firstDetail = plainGeos.length;
     // parapeito e detalhes do telhado
-    addPlain(w + 0.3, 0.5, d + 0.3, cx, h + 0.25, cz, 0x3a3836);
+    modeled(() => addPlain(w + 0.3, 0.5, d + 0.3, cx, h + 0.25, cz, 0x3a3836), () => {
+      // laje de manta asfáltica rebaixada, com mureta em volta
+      const rim = darkerHex(color);
+      detailBox(w, 0.12, d, cx, h + 0.02, cz, 0x55524d);
+      for (const s of [-1, 1]) {
+        detailBox(w + 0.3, 0.66, 0.3, cx, h + 0.31, cz + s * d / 2, rim); detailBox(0.3, 0.66, d - 0.3, cx + s * w / 2, h + 0.31, cz, rim);
+        detailBox(w + 0.44, 0.08, 0.44, cx, h + 0.68, cz + s * d / 2, 0x8a857b); detailBox(0.44, 0.08, d - 0.44, cx + s * w / 2, h + 0.68, cz, 0x8a857b);
+      }
+    });
     // Acabamentos de fachada e cobertura: marquises, sacadas e equipamentos
     // dão escala urbana sem alterar colisão, saque ou navegação.
     const concrete = darkerHex(color);
-    if (w > 5 && h > 3) {
+    if (w > 5 && h > 3) modeled(() => {
       addPlain(w * 0.36, 0.16, 0.72, cx, 2.55, cz + d / 2 + 0.28, pick([0x55453a, 0x414345, 0x69533a], r), { jitter: 0.08 });
       addPlain(w * 0.38, 0.08, 0.08, cx, 2.42, cz + d / 2 + 0.61, 0x353331, { jitter: 0.04 });
-    }
-    if (w > 7 && h > 7 && r() < 0.58) {
+    }, () => {});
+    if (w > 7 && h > 7 && r() < 0.58) modeled(() => {
       const floors = Math.max(1, Math.floor(h / 4.2));
       const floor = randi(1, floors, r);
       const bx = cx + rand(-w * 0.22, w * 0.22, r);
@@ -297,33 +348,42 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
       addPlain(w * 0.22, 0.12, 0.48, bx, by, bz, concrete, { jitter: 0.05 });
       addPlain(w * 0.22, 0.07, 0.08, bx, by + 0.48, bz + 0.23, 0x3a3936, { jitter: 0.04 });
       for (const dx of [-w * 0.105, w * 0.105]) addPlain(0.07, 0.48, 0.07, bx + dx, by + 0.24, bz + 0.23, 0x494743, { jitter: 0.05 });
-    }
+      return { bx, by };
+    }, ({ bx, by }) => prop('sacada', bx, by, wallZ, { scale: [w * 0.24 / 3, 1, 1], into: building.props }));
     if (w > 6 && h > 4) {
       const units = Math.min(3, Math.floor(w / 5));
       for (let i = 0; i < units; i++) {
         if (r() < 0.48) continue;
         const ux = cx + (i - (units - 1) / 2) * Math.min(2.8, w * 0.25);
         const uy = rand(2.2, Math.min(h - 1, 6.5), r);
+        modeled(() => {
         const face = new THREE.BoxGeometry(0.82, 0.46, 0.28);
         addPlain(0, 0, 0, ux, uy, cz + d / 2 + 0.17, 0x77736a, { geo: face, jitter: 0.06 });
         addPlain(0.58, 0.05, 0.035, ux, uy - 0.13, cz + d / 2 + 0.325, 0x3c4142, { jitter: 0.03 });
         for (let fin = -2; fin <= 2; fin++) addPlain(0.025, 0.24, 0.025, ux + fin * 0.105, uy, cz + d / 2 + 0.325, 0x393b3a, { jitter: 0.03 });
+        }, () => prop('ar_condicionado', ux, uy, wallZ, { into: building.props }));
       }
     }
-    if (w > 7 && d > 6 && r() < 0.62) {
+    if (w > 7 && d > 6 && r() < 0.62) modeled(() => {
       const tx = cx + rand(-w * 0.3, w * 0.3, r), tz = cz + rand(-d * 0.28, d * 0.28, r);
       const tank = new THREE.CylinderGeometry(0.48, 0.52, 1.4, 12, 1);
       addPlain(0, 0, 0, tx, h + 1.0, tz, 0x565a58, { geo: tank, jitter: 0.08 });
       addPlain(1.08, 0.09, 1.08, tx, h + 1.72, tz, 0x353a39, { jitter: 0.04 });
       addPlain(0, 0, 0, tx + 0.64, h + 0.55, tz, 0x454745, { geo: new THREE.CylinderGeometry(0.045, 0.045, 0.9, 7), jitter: 0.04 });
-    }
-    if (w > 6 && r() < 0.7) addPlain(2, 1.2, 1.6, cx + rand(-w / 4, w / 4, r), h + 0.6, cz + rand(-d / 4, d / 4, r), 0x707070);
-    if (h > 8 && r() < 0.48) {
+      return { tx, tz };
+    }, ({ tx, tz }) => prop('chamine', tx, roofY, tz, { into: building.props }));
+    if (w > 6 && r() < 0.7) modeled(() => {
+      const ex = cx + rand(-w / 4, w / 4, r), ez = cz + rand(-d / 4, d / 4, r);
+      addPlain(2, 1.2, 1.6, ex, h + 0.6, ez, 0x707070);
+      return { ex, ez };
+    }, ({ ex, ez }) => prop('exaustor', ex, roofY, ez, { rotY: look() < 0.5 ? 0 : Math.PI, into: building.props }));
+    if (h > 8 && r() < 0.48) modeled(() => {
       const tx = cx + rand(-w * 0.28, w * 0.28, r), tz = cz + rand(-d * 0.28, d * 0.28, r);
       addPlain(0, 0, 0, tx, h + 1.15, tz, 0x696a65, { geo: new THREE.CylinderGeometry(0.62, 0.68, 1.1, 14) });
       for (const [ox, oz] of [[-0.42, -0.42], [0.42, -0.42], [-0.42, 0.42], [0.42, 0.42]]) addPlain(0, 0, 0, tx + ox, h + 0.55, tz + oz, 0x4c4c48, { geo: new THREE.CylinderGeometry(0.035, 0.035, 0.65, 6) });
       addPlain(0, 0, 0, tx, h + 1.72, tz, 0x85847b, { geo: new THREE.CylinderGeometry(0.68, 0.68, 0.08, 14) });
-    }
+      return { tx, tz };
+    }, ({ tx, tz }) => prop('caixa_dagua', tx, roofY, tz, { rotY: look() * 6.3, into: building.props }));
     if (h > 10 && r() < 0.3) {
       const px = cx + w / 2 + 0.04, pz = cz + rand(-d * 0.3, d * 0.3, r);
       addPlain(0, 0, 0, px, h * 0.45, pz, 0x454641, { geo: new THREE.CylinderGeometry(0.045, 0.045, h * 0.82, 7) });
@@ -361,6 +421,7 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
   }
   function rubble(cx, cz, n, spread, color = 0x5a5650) {
     for (let i = 0; i < n; i++) {
+      modeled(() => {
       const s = rand(0.3, 1.1, r);
       // pedras irregulares (esfera de baixa resolução deformada) misturadas com blocos de concreto
       if (r() < 0.6) {
@@ -369,24 +430,31 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
         for (let k = 0; k < pa.count; k++) { const f = 0.75 + r() * 0.5; pa.setXYZ(k, pa.getX(k) * f, pa.getY(k) * f, pa.getZ(k) * f); }
         g.computeVertexNormals();
         g.scale(s, s * rand(0.4, 0.8, r), s * rand(0.8, 1.3, r));
-        addPlain(0, 0, 0, cx + rand(-spread, spread, r), s * 0.15, cz + rand(-spread, spread, r), color, { geo: g, rotY: rand(0, 3, r), jitter: 0.3 });
-      } else {
-        addPlain(s, s * rand(0.3, 0.6, r), s * 0.6, cx + rand(-spread, spread, r), s * 0.15, cz + rand(-spread, spread, r), color, { rotY: rand(0, 3, r), rotZ: rand(-0.3, 0.3, r), jitter: 0.3 });
+        const x = cx + rand(-spread, spread, r), z = cz + rand(-spread, spread, r);
+        addPlain(0, 0, 0, x, s * 0.15, z, color, { geo: g, rotY: rand(0, 3, r), jitter: 0.3 });
+        return { x, z, s };
       }
+      const sh = s * rand(0.3, 0.6, r), x = cx + rand(-spread, spread, r), z = cz + rand(-spread, spread, r);
+      addPlain(s, sh, s * 0.6, x, s * 0.15, z, color, { rotY: rand(0, 3, r), rotZ: rand(-0.3, 0.3, r), jitter: 0.3 });
+      return { x, z, s };
+      }, ({ x, z, s }) => prop(look() < 0.5 ? 'entulho_a' : 'entulho_b', x, s * 0.1, z, { rotY: look() * 6.3, rotX: (look() - 0.5) * 0.7, scale: [s * 1.05, s * 0.85, s], tint: new THREE.Color(color).multiplyScalar(1.7) }));
     }
   }
   function car(x, z, rotY, lootable) {
     if (lootable) { addContainer('carro', x, z, rotY); return; }
     // carcaça queimada (só cenário + colisão)
+    modeled(() => {
     const burnt = 0x2a2522;
     const g1 = new THREE.BoxGeometry(2.0, 0.62, 4.2); colorize(g1, burnt, 0.3, r); g1.rotateY(rotY); g1.translate(x, 0.6, z); plainGeos.push(g1);
     const g2 = carCabinGeo.clone(); colorize(g2, 0x1a1816, 0.2, r); g2.translate(0, 0, -0.2); g2.rotateY(rotY); g2.translate(x, 1.15, z); plainGeos.push(g2);
     for (const [wx, wz] of [[-0.92, 1.3], [0.92, 1.3], [-0.92, -1.3], [0.92, -1.3]]) { const wg = new THREE.CylinderGeometry(.3,.3,.28,9).rotateZ(Math.PI/2); colorize(wg, 0x121110, 0.2, r); wg.translate(wx, 0.3, wz); wg.rotateY(rotY); wg.translate(x, 0, z); plainGeos.push(wg); }
+    }, () => prop('carro_queimado', x, 0, z, { rotY: rotY + (look() < 0.5 ? Math.PI : 0) }));
     const along = Math.abs(Math.sin(rotY)) > 0.7;
     const hw = along ? 2.1 : 1, hd = along ? 1 : 2.1;
     addCollider(x - hw, z - hd, x + hw, z + hd, 1.4);
   }
   function tree(x, z) {
+    modeled(() => {
     const h = rand(2.5, 4.2, r);
     addPlain(0.42, h, 0.42, x, h / 2, z, 0x3a2e22);
     for (let i = 0; i < 3; i++) {
@@ -404,25 +472,34 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
         z+spread*Math.sin(a),[0x485433,0x626638,0x495730,0x394931,0x758046][i],{geo,rotY:a});
     }
     addCollider(x - 0.35, z - 0.35, x + 0.35, z + 0.35, h);
+    return h;
+    }, (h) => { const k = 0.85 + look() * 0.35; prop(look() < 0.5 ? 'arvore_a' : 'arvore_b', x, 0, z, { rotY: look() * 6.3, scale: [k, h / 3.5, k], tint: { leaf: [0x7d8a45, 0x8f8a48, 0x66793f, 0x9a7f42][(look() * 4) | 0] } }); });
   }
   function fireBarrel(x, z) {
-    addPlain(0.74, 1, 0.74, x, 0.5, z, 0x5a3a22);
+    modeled(() => addPlain(0.74, 1, 0.74, x, 0.5, z, 0x5a3a22), () => prop('barril', x, 0, z, { rotY: look() * 6.3 }));
     addCollider(x - 0.45, z - 0.45, x + 0.45, z + 0.45, 1);
     fireSpots.push({ x, z, y: 1.1 });
   }
   function sandbags(x1, z1, x2, z2) {
     const horiz = Math.abs(z2 - z1) < 0.01;
     const len = horiz ? x2 - x1 : z2 - z1;
-    if (horiz) addPlain(len, 1, 0.8, x1 + len / 2, 0.5, z1, 0x8a7a5a, { collide: true, jitter: 0.1 });
-    else addPlain(0.8, 1, len, x1, 0.5, z1 + len / 2, 0x8a7a5a, { collide: true, jitter: 0.1 });
+    modeled(() => {
+      if (horiz) addPlain(len, 1, 0.8, x1 + len / 2, 0.5, z1, 0x8a7a5a, { collide: true, jitter: 0.1 });
+      else addPlain(0.8, 1, len, x1, 0.5, z1 + len / 2, 0x8a7a5a, { collide: true, jitter: 0.1 });
+    }, () => {
+      const n = Math.max(1, Math.round(len / 2)), step = len / n;
+      for (let i = 0; i < n; i++) prop('sacos', horiz ? x1 + (i + 0.5) * step : x1, 0, horiz ? z1 : z1 + (i + 0.5) * step, { rotY: (horiz ? 0 : Math.PI / 2) + (look() < 0.5 ? Math.PI : 0), scale: [step / 2, 1, 1] });
+    });
   }
   function tent(x, z, w, d, color) {
+    modeled(() => {
     const g = new THREE.ConeGeometry(0.7071, 1, 4);
     g.rotateY(Math.PI / 4);
     g.scale(w, 2.4, d);
     colorize(g, color, 0.1, r);
     g.translate(x, 1.2, z);
     plainGeos.push(g);
+    }, () => prop('barraca', x, 0, z, { rotY: look() < 0.6 ? 0 : Math.PI, scale: [w / 4.4, 1, d / 3.6], tint: new THREE.Color(color).multiplyScalar(1.5) }));
     addCollider(x - w / 2, z - d / 2, x + w / 2, z + d / 2, 2.4);
   }
 
@@ -449,6 +526,7 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
         if (r() < 0.75) {
           const sgn = cz < z0 + B / 2 ? -1 : 1, fz = cz + sgn * (d / 2 + 0.04);
           const sw = w * 0.82, awc = pick([0x8a1e1e, 0x1e4a8a, 0x2a6a3a, 0xa86a1a, 0x5a2a6a], r);
+          modeled(() => {
           addPlain(sw, 2.3, 0.08, cx, 1.15, fz, 0x0e1216, { jitter: 0 }); // vitrine escura
           for (let q = -2; q <= 2; q++) addPlain(0.1, 2.3, 0.12, cx + (q * sw) / 4.6, 1.15, fz + sgn * 0.02, 0x3a3a3a, { jitter: 0 }); // caixilhos
           for(const s of [-1,1]) {
@@ -459,6 +537,14 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
           detailBox(.06,.44,.13,cx+.53,1.12,fz+sgn*.14,0xbeb8a7);
           for(let k=0;k<12;k++)detailBox(sw/12,.16,.1,cx-sw/2+(k+.5)*sw/12,2.53,fz+sgn*1.01,k%2?awc:0xbfb194);
           addPlain(sw, 0.08, 1.1, cx, 2.75, fz + sgn * 0.5, awc, { rotX: sgn * 0.28, jitter: 0.1 }); // toldo
+          }, () => {
+            const n = Math.max(1, Math.round(sw / 3)), step = sw / n, rotY = sgn > 0 ? 0 : Math.PI;
+            for (let k = 0; k < n; k++) {
+              const x = cx - sw / 2 + (k + 0.5) * step, o = { rotY, scale: [step / 3, 1, 1], into: building.props };
+              prop(k === n >> 1 ? 'loja_porta' : 'loja', x, 0, cz + sgn * d / 2, o);
+              prop('toldo', x, 3.02, cz + sgn * (d / 2 + 0.03), { ...o, tint: new THREE.Color(awc).multiplyScalar(1.6) });
+            }
+          });
           addPlain(sw * 0.6, 0.55, 0.06, cx, 3.35, fz + sgn * 0.03, pick([0xd8c8a0, 0x2a2a2a, 0xa82a2a], r), { glow: r() < 0.15, jitter: 0.05 }); // letreiro
         }
         building.parts.push(...plainGeos.splice(shop), ...glowGeos.splice(signs));
@@ -506,7 +592,7 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
     },
     park(x0, z0) {
       const cx = x0 + B / 2, cz = z0 + B / 2;
-      addPlain(0, 0, 0, cx, 0.4, cz, 0x7a7670, { geo: new THREE.CylinderGeometry(2.2, 2.4, 0.8, 16) });
+      modeled(() => addPlain(0, 0, 0, cx, 0.4, cz, 0x7a7670, { geo: new THREE.CylinderGeometry(2.2, 2.4, 0.8, 16) }), () => prop('fonte', cx, 0, cz));
       addCollider(cx - 2.2, cz - 2.2, cx + 2.2, cz + 2.2, 0.8);
       const n = randi(5, 9, r);
       for (let i = 0; i < n; i++) {
@@ -514,7 +600,11 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
         if (Math.hypot(x - cx, z - cz) < 4.5) continue;
         tree(x, z);
       }
-      for (let i = 0; i < 3; i++) addPlain(2, 0.5, 0.6, x0 + rand(3, B - 3, r), 0.25, z0 + rand(3, B - 3, r), 0x5a4030, { collide: true });
+      for (let i = 0; i < 3; i++) modeled(() => {
+        const x = x0 + rand(3, B - 3, r), z = z0 + rand(3, B - 3, r);
+        addPlain(2, 0.5, 0.6, x, 0.25, z, 0x5a4030, { collide: true });
+        return { x, z };
+      }, ({ x, z }) => prop('tronco', x, 0, z, { rotY: look() < 0.5 ? 0 : Math.PI }));
       addContainer('caixa', x0 + rand(3, B - 3, r), z0 + rand(3, B - 3, r));
     },
     gas(x0, z0) {
@@ -524,7 +614,7 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
       addPlain(13.2, 0.5, 8.2, cx, 4.2, cz, 0xa02020, { jitter: 0.05 });
       for (const [dx, dz] of [[-5.5, -3], [5.5, -3], [-5.5, 3], [5.5, 3]]) addPlain(0.5, 4.2, 0.5, cx + dx, 2.1, cz + dz, 0xaaaaaa, { collide: true });
       plainBuilding(canopy);
-      for (let i = -1; i <= 1; i++) addPlain(0.8, 1.5, 0.5, cx + i * 3.5, 0.75, cz, 0x8a2020, { collide: true });
+      for (let i = -1; i <= 1; i++) modeled(() => addPlain(0.8, 1.5, 0.5, cx + i * 3.5, 0.75, cz, 0x8a2020, { collide: true }), () => prop('bomba', cx + i * 3.5, 0, cz));
       addBuilding(cx, z0 + B - 4, 10, 5, 3.6, pick(col.building, r));
       addContainer('armario', cx - 3, z0 + B - 7.2);
       addContainer('caixa', cx + 3.5, z0 + B - 7.2);
@@ -579,6 +669,7 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
         const stack = randi(1, 3, r);
         for (let s = 0; s < stack; s++) {
           const color = pick(colors, r), y = 1.3 + s * 2.6, z = cz + (s % 2) * 0.1;
+          modeled(() => {
           addPlain(6, 2.6, 2.5, cx, y, z, color, { jitter: 0.08 });
           const steel = darkerHex(color);
           for (const side of [-1,1]) {
@@ -593,26 +684,33 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
             addPlain(0.09,2.1,0.045,cx+3.09,y,z+door*0.72,0xa6a293,{jitter:0});
             addPlain(0.12,0.09,0.28,cx+3.14,y-0.25,z+door*0.72,0x777567,{jitter:0});
           }
+          }, () => prop('conteiner', cx, y - 1.3, z, { rotY: look() < 0.7 ? 0 : Math.PI, tint: steelTint(color) }));
         }
         addCollider(cx - 3, cz - 1.3, cx + 3, cz + 1.3, stack * 2.6);
-        if (r() < 0.4) addPlain(6, 2.6, 2.5, cx, 1.3, cz + 3.2, pick(colors, r), { collide: true });
+        if (r() < 0.4) modeled(() => {
+          const c = pick(colors, r);
+          addPlain(6, 2.6, 2.5, cx, 1.3, cz + 3.2, c, { collide: true });
+          return c;
+        }, (c) => prop('conteiner', cx, 0, cz + 3.2, { rotY: Math.PI, tint: steelTint(c) }));
       }
       const n = randi(2, 4, r);
       for (let i = 0; i < n; i++) addContainer(weighted({ caixa: 3, militar: 1.2, armario: 1 }, r), x0 + rand(2, B - 2, r), z0 + B / 2 + rand(-1.5, 1.5, r));
     },
     warehouse(x0, z0) {
       const cx = x0 + B / 2, cz = z0 + B / 2 - 2;
-      const warehouse = addBuilding(cx, cz, 22, 13, rand(6, 9, r), pick(col.building, r));
+      const warehouse = addBuilding(cx, cz, 22, 13, rand(6, 9, r), pick(col.building, r), true, { face: 'galpao' });
       const doors = plainGeos.length;
+      modeled(() => {
       addPlain(6, 4.5, 0.1, cx, 2.25, cz + 6.56, 0x1a1a1a, { jitter: 0 });
       for(let slat=0;slat<10;slat++) addPlain(5.7,0.035,0.045,cx,0.25+slat*0.42,cz+6.64,0x555e60,{jitter:0});
+      }, () => prop('portao', cx, 0, cz + 6.5, { into: warehouse.props }));
       for(const side of [-1,1]) {
-        addPlain(0.28,4.9,0.3,cx+side*3.16,2.45,cz+6.65,0xb3a88c);
+        modeled(() => addPlain(0.28,4.9,0.3,cx+side*3.16,2.45,cz+6.65,0xb3a88c), () => {});
         addPlain(4.2,0.35,0.8,cx+side*7.6,0.175,cz+6.7,0x777269,{collide:true});
         for(let post=0;post<2;post++)addPlain(0.16,0.95,0.16,cx+side*(6.4+post*2.2),0.65,cz+7.03,0xd1ac47,{collide:true});
       }
       // Wheel chocks and warning stripes at the loading door.
-      for(const side of [-1,1]){
+      for(const side of scenery.ready ? [] : [-1,1]){
         for(let j=0;j<5;j++)detailBox(.3,.22,.05,cx+side*3.16,.47+j*.51,cz+6.83,0xd8ac46,{rotZ:side*.25});
         detailBox(1.66,.15,.88,cx+side*2.55,4.79,cz+6.92,0x46504d);
         detailBox(1.29,.08,.2,cx+side*2.55,4.67,cz+7.16,0xcfc298);
@@ -647,9 +745,11 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
       for (let i = 0; i < 3; i++) addContainer(r() < 0.75 ? 'militar' : 'armario', cx - 4 + i * 4, cz + 5.6);
       // torre de vigia
       const tx = x0 + 3.5, tz = z0 + B - 6;
+      modeled(() => {
       for (const [dx, dz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) addPlain(0.25, 5, 0.25, tx + dx, 2.5, tz + dz, 0x4a3a2a, { collide: true });
       addPlain(3, 0.25, 3, tx, 5, tz, 0x5a4a3a);
       addPlain(3.2, 0.2, 3.2, tx, 6.8, tz, 0x3a4a2a);
+      }, () => prop('torre', tx, 0, tz, { rotY: Math.PI / 2 }));
     },
     tents(x0, z0) {
       const n = randi(3, 4, r);
@@ -750,22 +850,24 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
       const z0 = -half + ROAD + j * P;
       // rua vertical (ao longo de z)
       if (r() < 0.55) car(rx + (r() < 0.5 ? 2 : 6), z0 + rand(4, B - 4, r), rand(-0.25, 0.25, r), r() < 0.45);
-      if (r() < 0.18) { const z = z0 + rand(6, B - 6, r); addPlain(3.5, 1, 0.6, rx + 2.5, 0.5, z, 0x9a968e, { collide: true }); }
+      if (r() < 0.18) { const z = z0 + rand(6, B - 6, r); modeled(() => addPlain(3.5, 1, 0.6, rx + 2.5, 0.5, z, 0x9a968e, { collide: true }), () => prop('jersey', rx + 2.5, 0, z)); }
       lampSpots.push({ x: rx + 0.6, z: z0 + B / 2 });
       // rua horizontal (ao longo de x)
       const x0 = -half + ROAD + j * P;
       if (r() < 0.55) car(x0 + rand(4, B - 4, r), rx + (r() < 0.5 ? 2 : 6), Math.PI / 2 + rand(-0.25, 0.25, r), r() < 0.45);
-      if (r() < 0.18) { const x = x0 + rand(6, B - 6, r); addPlain(0.6, 1, 3.5, x, 0.5, rx + 5.5, 0x9a968e, { collide: true }); }
+      if (r() < 0.18) { const x = x0 + rand(6, B - 6, r); modeled(() => addPlain(0.6, 1, 3.5, x, 0.5, rx + 5.5, 0x9a968e, { collide: true }), () => prop('jersey', x, 0, rx + 5.5, { rotY: Math.PI / 2 })); }
       if (r() < 0.3) rubble(x0 + rand(3, B - 3, r), rx + rand(1, 7, r), 4, 1.2);
     }
   }
   for (const l of lampSpots) {
     if (Math.hypot(l.x - safe.x, l.z - safe.z) < 12) continue;
+    modeled(() => {
     addPlain(0, 0, 0, l.x, 2.5, l.z, 0x3a3a3a, { geo: new THREE.CylinderGeometry(0.08, 0.12, 5, 6) });
     addPlain(1.2, 0.12, 0.2, l.x + 0.5, 4.95, l.z, 0x3a3a3a);
     const lit = r() < 0.35;
     if (lit) workingLamps.push(l);
     addPlain(0.5, 0.12, 0.3, l.x + 1.0, 4.85, l.z, lit ? 0xffd890 : 0x2a2a2a, { glow: lit });
+    }, () => prop('poste', l.x, 0, l.z));
   }
 
   // ----- detalhes de rua: meio-fio, hidrantes, semáforos, postes de luz, fios, lixo, poças -----
@@ -794,41 +896,56 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
       const roll = r();
       if (!free(sp.x, sp.z, 0.5)) continue;
       if (roll < 0.06) { // hidrante
+        modeled(() => {
         const hc = r() < 0.7 ? 0xa82020 : 0xc8a020;
         addPlain(0, 0, 0, sp.x, 0.3, sp.z, hc, { geo: new THREE.CylinderGeometry(0.13, 0.16, 0.6, 10) });
         addPlain(0, 0, 0, sp.x, 0.62, sp.z, hc, { geo: new THREE.SphereGeometry(0.14, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2) });
         addPlain(0, 0, 0, sp.x, 0.38, sp.z, darkerHex(hc), { geo: new THREE.CylinderGeometry(0.05, 0.05, 0.42, 8), rotZ: Math.PI / 2 });
+        return hc;
+        }, (hc) => prop('hidrante', sp.x, 0, sp.z, { rotY: sp.ry, tint: new THREE.Color(hc).multiplyScalar(1.3) }));
         addCollider(sp.x - 0.2, sp.z - 0.2, sp.x + 0.2, sp.z + 0.2, 0.7);
       } else if (roll < 0.14) { // sacos de lixo
+        modeled(() => {
         for (let k = 0; k < randi(2, 4, r); k++) {
           const bg = new THREE.SphereGeometry(0.3, 9, 7), pa = bg.attributes.position;
           for (let q = 0; q < pa.count; q++) { const f = 0.85 + r() * 0.3; pa.setXYZ(q, pa.getX(q) * f, pa.getY(q) * f * 0.8, pa.getZ(q) * f); }
           bg.computeVertexNormals();
           addPlain(0, 0, 0, sp.x + rand(-0.5, 0.5, r), 0.22, sp.z + rand(-0.3, 0.3, r), r() < 0.6 ? 0x161616 : 0x1e2a1a, { geo: bg, jitter: 0.2 });
         }
+        }, () => prop('lixo', sp.x, 0, sp.z, { rotY: look() * 6.3, scale: 0.85 + look() * 0.25 }));
       } else if (roll < 0.19 && theme !== 'military') { // banco
+        modeled(() => {
         const g1 = new THREE.BoxGeometry(1.6, 0.08, 0.45);
         addPlain(0, 0, 0, sp.x, 0.45, sp.z, 0x5a4030, { geo: g1, rotY: sp.ry });
         addPlain(0, 0, 0, sp.x - Math.sin(sp.ry) * 0.2, 0.75, sp.z - Math.cos(sp.ry) * 0.2, 0x5a4030, { geo: new THREE.BoxGeometry(1.6, 0.4, 0.06), rotY: sp.ry });
         addPlain(0, 0, 0, sp.x, 0.22, sp.z, 0x2a2a2a, { geo: new THREE.BoxGeometry(1.4, 0.44, 0.35), rotY: sp.ry });
+        }, () => prop('banco', sp.x, 0, sp.z, { rotY: sp.ry }));
         addCollider(sp.x - 0.8, sp.z - 0.8, sp.x + 0.8, sp.z + 0.8, 0.9);
       } else if (roll < 0.23) { // caixa de jornal / correio
-        addPlain(0, 0, 0, sp.x, 0.55, sp.z, pick([0x2a4a8a, 0x8a2a2a, 0x3a6a3a], r), { geo: new THREE.BoxGeometry(0.5, 1.1, 0.45), rotY: sp.ry });
+        modeled(() => {
+          const c = pick([0x2a4a8a, 0x8a2a2a, 0x3a6a3a], r);
+          addPlain(0, 0, 0, sp.x, 0.55, sp.z, c, { geo: new THREE.BoxGeometry(0.5, 1.1, 0.45), rotY: sp.ry });
+          return c;
+        }, (c) => prop('correio', sp.x, 0, sp.z, { rotY: sp.ry, tint: new THREE.Color(c).multiplyScalar(1.3) }));
         addCollider(sp.x - 0.3, sp.z - 0.3, sp.x + 0.3, sp.z + 0.3, 1.1);
       } else if (roll < 0.27) { // placa de rua
+        modeled(() => {
         addPlain(0, 0, 0, sp.x, 1.3, sp.z, 0x6a6a6a, { geo: new THREE.CylinderGeometry(0.04, 0.04, 2.6, 6) });
         addPlain(0, 0, 0, sp.x, 2.45, sp.z, 0x1f5f3a, { geo: new THREE.BoxGeometry(0.9, 0.25, 0.03), rotY: sp.ry + Math.PI / 2 });
+        }, () => prop('placa', sp.x, 0, sp.z, { rotY: sp.ry + Math.PI / 2 }));
       }
     }
     // semáforo na esquina (às vezes) com braço sobre a rua
     for (const [cx, cz, ax, az] of [[x0 + 0.6, z0 + 0.6, -1, 0], [x0 + B - 0.6, z0 + B - 0.6, 1, 0]]) {
       if (r() > 0.35 || !free(cx, cz, 0.4)) continue;
+      modeled(() => {
       addPlain(0, 0, 0, cx, 2.2, cz, 0x2a2c2e, { geo: new THREE.CylinderGeometry(0.08, 0.1, 4.4, 8) });
       addPlain(0, 0, 0, cx + ax * 1.6, 4.3, cz, 0x2a2c2e, { geo: new THREE.CylinderGeometry(0.05, 0.05, 3.2, 6), rotZ: Math.PI / 2 });
       const hx = cx + ax * 2.9;
       addPlain(0.32, 0.95, 0.3, hx, 3.85, cz, 0x1a1a1a);
       const lit = (r() * 3) | 0;
       [0xff2a1a, 0xffb020, 0x30e060].forEach((lc, q) => addPlain(0.16, 0.16, 0.06, hx, 4.15 - q * 0.29, cz + 0.17, q === lit ? lc : 0x202020, { glow: q === lit, jitter: 0 }));
+      }, () => prop('semaforo', cx, 0, cz, { rotY: ax < 0 ? Math.PI : 0 }));
       addCollider(cx - 0.15, cz - 0.15, cx + 0.15, cz + 0.15, 4.4);
     }
   }
@@ -840,14 +957,16 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
       for (let x = -half + 6; x < half - 4; x += 17) {
         if (!free(x, rz, 0.3) || (k === 1 && x < -half + P)) { prev = null; continue; }
         const h = 6.5;
+        modeled(() => {
         addPlain(0, 0, 0, x, h / 2, rz, 0x4a3828, { geo: new THREE.CylinderGeometry(0.11, 0.15, h, 7) });
         addPlain(1.6, 0.1, 0.1, x, h - 0.4, rz, 0x4a3828);
         addPlain(0, 0, 0, x + 0.4, h - 0.9, rz, 0x6a6a5a, { geo: new THREE.CylinderGeometry(0.14, 0.14, 0.5, 8) }); // transformador
+        }, () => prop('poste_luz', x, 0, rz, { rotY: Math.PI / 2 }));
         addCollider(x - 0.18, rz - 0.18, x + 0.18, rz + 0.18, h);
         if (prev) {
           for (const off of [-0.7, 0.7]) {
             const pts = [];
-            for (let q = 0; q <= 8; q++) { const t2 = q / 8; pts.push(new THREE.Vector3(prev + (x - prev) * t2 + off, h - 0.35 - Math.sin(t2 * Math.PI) * 0.9, rz)); }
+            for (let q = 0; q <= 8; q++) { const t2 = q / 8; pts.push(scenery.ready ? new THREE.Vector3(prev + (x - prev) * t2, h - 0.2 - Math.sin(t2 * Math.PI) * 0.9, rz + off) : new THREE.Vector3(prev + (x - prev) * t2 + off, h - 0.35 - Math.sin(t2 * Math.PI) * 0.9, rz)); }
             const wg = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 10, 0.02, 4);
             addPlain(0, 0, 0, 0, 0, 0, 0x111111, { geo: wg, jitter: 0 });
           }
@@ -863,10 +982,14 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
     const x = vert ? a : t2, z = vert ? t2 : a;
     if (!free(x, z, 0.4)) continue;
     if (r() < 0.6) {
-      addPlain(0, 0, 0, x, 0.32, z, 0xe8601a, { geo: new THREE.ConeGeometry(0.2, 0.64, 10), rotZ: r() < 0.25 ? Math.PI / 2 : 0 });
-      addPlain(0.5, 0.05, 0.5, x, 0.025, z, 0x1a1a1a);
+      modeled(() => {
+        const down = r() < 0.25;
+        addPlain(0, 0, 0, x, 0.32, z, 0xe8601a, { geo: new THREE.ConeGeometry(0.2, 0.64, 10), rotZ: down ? Math.PI / 2 : 0 });
+        addPlain(0.5, 0.05, 0.5, x, 0.025, z, 0x1a1a1a);
+        return down;
+      }, (down) => prop('cone', x, down ? 0.2 : 0, z, { rotY: look() * 6.3, rotZ: down ? 1.36 : 0 }));
     } else {
-      for (let q = 0; q < randi(1, 3, r); q++) addPlain(0, 0, 0, x, 0.12 + q * 0.2, z, 0x151515, { geo: new THREE.TorusGeometry(0.33, 0.12, 8, 14), rotX: Math.PI / 2 });
+      for (let q = 0; q < randi(1, 3, r); q++) modeled(() => addPlain(0, 0, 0, x, 0.12 + q * 0.2, z, 0x151515, { geo: new THREE.TorusGeometry(0.33, 0.12, 8, 14), rotX: Math.PI / 2 }), () => prop('pneu', x + (look() - 0.5) * 0.12, q * 0.21, z + (look() - 0.5) * 0.12, { rotY: look() * 6.3 }));
     }
   }
 
@@ -1175,10 +1298,10 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
     return tex;
   }
   // relevo fino em mosaico sobre o chão pintado: o asfalto "pega" a luz (grão e microfissuras)
-  groundTex.magFilter = THREE.NearestFilter; // pixels nítidos, como o resto do mundo em blocos
+  if (!scenery.ready) groundTex.magFilter = THREE.NearestFilter; // pixels nítidos, como o resto do mundo em blocos
   const groundBump = asphaltBump(Math.round(S / 3));
   groundBump.magFilter = THREE.NearestFilter;
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(S, S), new THREE.MeshStandardMaterial({ map: groundTex, roughness: 0.92, bumpMap: groundBump, bumpScale: lowPower ? 0.6 : 1.1 }));
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(S, S), withAsphalt(new THREE.MeshStandardMaterial(scenery.ready ? { map: groundTex, roughness: 0.92 } : { map: groundTex, roughness: 0.92, bumpMap: groundBump, bumpScale: lowPower ? 0.6 : 1.1 })));
   ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true;
   group.add(ground);
   const shade = cloudShade(ground,S);
@@ -1232,7 +1355,9 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
 
   // ----- malhas estáticas agrupadas -----
   const facadeMat = new THREE.MeshStandardMaterial({ map: facadeTex, emissiveMap: facadeEmi, emissive: 0xffffff, emissiveIntensity: 0.6, vertexColors: true, roughness: 0.9 });
-  const plainMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92 });
+  const plainMat = withConcrete(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92 }));
+  const faceMats = {};
+  const faceMat = (kind) => (scenery.ready ? faceMats[kind] ||= facadeMaterial(kind) : facadeMat);
   const glowMat = new THREE.MeshBasicMaterial({ vertexColors: true });
   const addMerged = (geos, material, shadow = true) => {
     if (!geos.length) return;
@@ -1256,8 +1381,9 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
   addMerged(facadeGeos, facadeMat);
   addMerged(plainGeos, plainMat);
   addMerged(glowGeos, glowMat, false);
+  if (scenery.ready) addMerged(propGeos, propMaterial());
   for (const b of fadeBuildings) {
-    const material = (b.plain ? plainMat : facadeMat).clone();
+    const material = cloneSurface(b.plain ? plainMat : faceMat(b.face));
     material.transparent = true;
     material.opacity = 1;
     const mesh = new THREE.Mesh(b.geometry, material);
@@ -1268,7 +1394,7 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
     b.geometry.computeBoundingBox();
     b.bounds = b.geometry.boundingBox.clone();
     if (b.parts) {
-      const trim = new THREE.Mesh(mergeParts(b.parts), plainMat.clone());
+      const trim = new THREE.Mesh(mergeParts(b.parts), cloneSurface(plainMat));
       b.parts = null;
       trim.geometry.computeBoundingBox();
       b.bounds.union(trim.geometry.boundingBox);
@@ -1278,6 +1404,20 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
       mesh.add(trim);
       b.trim = trim;
     }
+    // objetos modelados e telhas acompanham a transparência do prédio
+    b.skins = [];
+    for (const [geos, make] of [[b.props, () => cloneSurface(propMaterial())], [b.tiles, roofMaterial]]) {
+      if (!geos?.length) continue;
+      const skin = new THREE.Mesh(mergeParts(geos), make());
+      skin.geometry.computeBoundingBox();
+      b.bounds.union(skin.geometry.boundingBox);
+      skin.userData.wholeBuilding = true;
+      skin.material.transparent = true;
+      skin.castShadow = skin.receiveShadow = true;
+      mesh.add(skin);
+      b.skins.push(skin);
+    }
+    b.props = b.tiles = null;
     b.bounds.expandByScalar(0.32);
   }
   occluderGeos.length = 0;
@@ -1562,6 +1702,7 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
         b.trim.material.opacity = m.opacity;
         b.trim.material.depthWrite = m.depthWrite;
       }
+      for (const s of b.skins) { s.material.opacity = m.opacity; s.material.depthWrite = m.depthWrite; }
     }
   }
   function update(dt,playerPos=safe) {
@@ -1601,9 +1742,11 @@ export function createWorld(scene, mapDef, seed = (Math.random() * 1e9) | 0) {
     ground.material.dispose(); pools.dispose(); lampMat.dispose();
     groundTex.dispose(); groundBump.dispose();
     facadeMat.dispose(); plainMat.dispose(); glowMat.dispose();
+    Object.values(faceMats).forEach((m) => m.dispose());
     for (const b of fadeBuildings) {
       b.mesh.material.dispose();
       b.trim?.material.dispose();
+      b.skins.forEach((s) => s.material.dispose());
     }
   }
   const geoShared = (g) => g === sparkleGeo || g === wheelGeo || g === carBodyGeo || g === carCabinGeo || g === lightGeo || boxShared(g);

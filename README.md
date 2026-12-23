@@ -101,7 +101,9 @@ index.html          entrada + importmap do Three.js
 css/style.css       interface
 js/data.js          BALANCEAMENTO: classes, armas, zumbis, mapas, loot, mercado
 js/rpg.js           perfis (localStorage), XP, atributos, itens, loot
-js/character.js     modelos low-poly (jogador, zumbis, armas)
+js/character.js     esqueleto, armas e modelos simples (jogador, zumbis)
+js/humans.js        corpos modelados no Blender sobre esse esqueleto
+js/scenery.js       objetos, fachadas e texturas do cenário feitos no Blender
 js/world.js         gerador de mapas, colisão, grade de navegação (flow field)
 js/zombies.js       IA dos zumbis e habilidades de chefes
 js/player.js        movimento, combate e skills
@@ -111,9 +113,25 @@ js/hub.js           acampamento   ·   js/menu.js  menu   ·   js/creator.js  ed
 js/effects.js       partículas e avisos   ·   js/audio.js  sons sintetizados
 ```
 
+## Modelos feitos no Blender
+
+Sobreviventes, infectados e cenário são esculpidos por scripts em [tools/blender](tools/blender) e exportados para `models/` e `textures/`.
+O jogo só lê os arquivos prontos; o Blender (5.x) é necessário apenas para mudar os modelos:
+
+```
+blender -b -P tools/blender/survivor.py -- body_m          (também: body_f, heads, hair, gear)
+blender -b -P tools/blender/zombies.py  -- corredor        (também: andarilho_m, andarilho_f, brutamontes, cuspidor, explosivo, blindado)
+blender -b -P tools/blender/props.py    -- all             objetos do cenário (~4 min)
+blender -b -P tools/blender/ninho.py    -- all             ninho e pilares da colmeia
+blender -b -P tools/blender/surfaces.py -- tijolo          (também: concreto, galpao, tramas)
+```
+
+Um segundo argumento com uma pasta gera prévias em JPG. O nome do material no Blender é a camada que o jogo tinge
+(pele, roupa, pintura do carro…). Se um arquivo faltar, o jogo volta às formas simples geradas por código.
+Personagens com skin PNG personalizada continuam no corpo em blocos, porque a skin segue o layout do Minecraft.
+
 ## Modelos 3D do Meshy (opcional)
 
-Os personagens são gerados pelo código em [js/character.js](js/character.js): anatomia com músculos, rosto, cabelo e roupas, tudo editável no criador.
 Os zumbis e bosses também podem usar modelos `.glb` rigados e animados do Meshy:
 
 1. Gere o modelo no Meshy (texto→3D), aplique rig e animações (idle, walk, run, attack, death) e exporte em **GLB**.

@@ -133,7 +133,9 @@ export function makeSky(scene,theme) {
 // A sombra de nuvem modula a luz direta, sem escurecer o luar nem a lanterna.
 export function cloudShade(ground,size) {
   const shift={value:new THREE.Vector2()}, sun={value:0};
-  ground.material.onBeforeCompile=shader=>{
+  const m=ground.material, prev=m.onBeforeCompile, own=Object.hasOwn(m,'customProgramCacheKey')?m.customProgramCacheKey():'';
+  m.onBeforeCompile=(shader,renderer)=>{
+    prev.call(m,shader,renderer); // trama do asfalto (scenery.js)
     Object.assign(shader.uniforms,{weatherMap:{value:cloudMap()},cloudShift:shift,sunWeight:sun});
     shader.fragmentShader='uniform sampler2D weatherMap; uniform vec2 cloudShift; uniform float sunWeight;\n'+
       shader.fragmentShader.replace('#include <lights_fragment_end>',`
@@ -143,6 +145,6 @@ export function cloudShade(ground,size) {
       reflectedLight.directDiffuse*=1.-cloud*sunWeight*.36;
     `);
   };
-  ground.material.customProgramCacheKey=()=> 'ground-clouds-'+size;
+  ground.material.customProgramCacheKey=()=> 'ground-clouds-'+size+own;
   return (t,day)=>{shift.value.set(t*.0026,t*.00063);sun.value=day;};
 }

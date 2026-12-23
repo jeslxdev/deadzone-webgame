@@ -15,6 +15,8 @@ import { net, playerInfo } from './net.js';
 import { icon } from './icons.js';
 import { toast } from './ui.js';
 import { loadModels } from './models.js';
+import { loadHumans } from './humans.js';
+import { loadScenery } from './scenery.js';
 import { isTouch, lowPower } from './device.js';
 import { initAudio, startAmbience, startMusic, stopMusic } from './audio.js';
 import { createPost } from './post.js';
@@ -203,7 +205,7 @@ addEventListener('keydown', unlock);
 const ld = document.getElementById('loading');
 document.getElementById('loading-text').textContent = 'Carregando modelos...';
 ld.classList.remove('hidden');
-Promise.all([loadModels().catch(() => 0), initStore()]).finally(async () => {
+Promise.all([loadModels().catch(() => 0), loadHumans().catch(() => 0), loadScenery().catch(() => 0), initStore()]).finally(async () => {
   ld.classList.add('hidden');
   // com servidor: e-mail/telefone obrigatório antes de jogar
   if (storeMode() === 'server') {
