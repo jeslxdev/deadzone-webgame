@@ -59,13 +59,16 @@ export function streetKit(group) {
   radar.userData.sharedTrim=true;
   group.add(radar);
   const sites=[];
+  let wrecks=0;
   let smoke;
   const temp=new T.Object3D();
-  function place(name,x,z,yaw=0) {
-    if(!batches.has(name)) batches.set(name,{items:[]});
-    if(name==="sucata" && batches.get(name).items.length%4===0)
+  // drawn=false: only the smoke; the textured model is placed by world.js.
+  function place(name,x,z,yaw=0,drawn=true) {
+    if(name==="sucata" && wrecks++%4===0)
       sites.push([x+Math.sin(yaw)*1.53,1.1,z+Math.cos(yaw)*1.53,1]);
     if(name==="gerador")sites.push([x-.453,1.25,z-.15,.56]);
+    if(!drawn) return;
+    if(!batches.has(name)) batches.set(name,{items:[]});
     temp.position.set(x,0,z);
     temp.rotation.y=yaw;
     temp.updateMatrix();
@@ -115,8 +118,13 @@ export function respirator(rig) {
   const mask=new T.Mesh(salvage("filtro"),rubber);
   const width=rig.dims.head;
   mask.name="Respirador";
-  mask.scale.setScalar(width/.38);
-  mask.position.set(0,width*.193,width*.499);
+  if(rig.modeled){ // sculpted head: narrower face, mouth just under the eyes
+    mask.scale.setScalar(.5);
+    mask.position.set(0,.14,.078);
+  } else {
+    mask.scale.setScalar(width/.38);
+    mask.position.set(0,width*.193,width*.499);
+  }
   rig.head.add(mask);
 }
 

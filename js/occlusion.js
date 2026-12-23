@@ -43,6 +43,7 @@ export function addOcclusion(material) {
   if (!material || patched.has(material)) return material;
   patched.add(material);
   const prev = material.onBeforeCompile;
+  const own = Object.hasOwn(material, 'customProgramCacheKey') ? material.customProgramCacheKey() : ''; // superfícies com shader próprio (scenery.js)
   material.onBeforeCompile = (shader, renderer) => {
     if (prev) prev.call(material, shader, renderer);
     Object.assign(shader.uniforms, occlusionUniforms);
@@ -52,7 +53,7 @@ export function addOcclusion(material) {
     );
     shader.fragmentShader = FRAG_DECL + shader.fragmentShader.replace('void main() {', 'void main() {' + FRAG_CODE);
   };
-  material.customProgramCacheKey = () => 'occ-' + material.type;
+  material.customProgramCacheKey = () => 'occ-' + material.type + own;
   material.needsUpdate = true;
   return material;
 }
@@ -84,7 +85,8 @@ export function addXraySilhouette(root, color = 0x6fd8ff) {
   const list = [];
   root.traverse((o) => { if (o.isMesh && !o.userData.xray) list.push(o); });
   for (const m of list) {
-    const s = new THREE.Mesh(m.geometry, mat);
+    const s = m.isSkinnedMesh ? new THREE.SkinnedMesh(m.geometry, mat) : new THREE.Mesh(m.geometry, mat);
+    if (m.isSkinnedMesh) { s.boundingSphere = m.boundingSphere; s.bind(m.skeleton, m.bindMatrix); }
     s.userData.xray = true;
     s.renderOrder = 1;
     s.castShadow = false; s.receiveShadow = false;

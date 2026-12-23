@@ -15,6 +15,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { lowPower } from './device.js';
 import { PIX } from './pixtex.js';
+import { scenery, propGeometry, propMaterial, facadeMaterial } from './scenery.js';
 
 // ---------- texturas procedurais ----------
 const texCache = new Map();
@@ -204,6 +205,10 @@ export function buildCampScene() {
     return m;
   };
 
+  // peças modeladas no Blender (scenery.js), fundidas numa malha só
+  const props = [];
+  const prop = (name, x, y, z, opts) => props.push(propGeometry(name, { ...opts, x, y, z }));
+
   // ----- luz: lua fria + fogueira quente (com sombras) -----
   scene.add(new THREE.HemisphereLight(0x3a4560, 0x15110d, 0.55));
   const moon = new THREE.DirectionalLight(0x8ea4d8, 0.65);
@@ -254,7 +259,7 @@ export function buildCampScene() {
   }
   // Shared with the field base. Clone for the camp's independent lifetime.
   const field = track(new THREE.MeshStandardMaterial({vertexColors:true,roughness:.74,metalness:.19}));
-  add(track(salvage("gerador").clone()),field,1.92,.01,-1.65,-.58);
+  if (scenery.ready) prop("gerador",1.92,0,-1.65,{rotY:-.58}); else add(track(salvage("gerador").clone()),field,1.92,.01,-1.65,-.58);
   add(track(new THREE.CylinderGeometry(.114,.174,2.72,8)),frame,1.68,1.36,-5.47);
   for(const sign of [-1,1]){
     const strut=add(track(new THREE.BoxGeometry(.073,1.97,.073)),frame,1.68+sign*.42,.903,-5.47);
@@ -339,6 +344,7 @@ export function buildCampScene() {
   const ropeMat = track(new THREE.LineBasicMaterial({ color: 0x8a7a5a }));
   const poleMat = track(new THREE.MeshStandardMaterial({ color: 0x3a3a38, roughness: 0.5, metalness: 0.6 }));
   for (const [x, z, ry, col, w, d, h] of tentSpecs) {
+    if (scenery.ready) { prop('barraca', x, 0, z, { rotY: ry, scale: [w / 4, h / 2.3, d / 3.5], tint: new THREE.Color(col).multiplyScalar(2.4) }); continue; }
     const tm = track(new THREE.MeshStandardMaterial({ map: canvasClothTex('tent' + col, col), roughness: 0.93, side: THREE.DoubleSide }));
     const tent = add(track(ridgeTentGeo(w, d, h)), tm, x, 0, z, ry);
     // escuro dentro da abertura da frente
@@ -358,7 +364,10 @@ export function buildCampScene() {
   }
 
   // ----- muro de sacos de areia (2 fiadas, desencontradas) -----
-  {
+  if (scenery.ready) {
+    for (let i = 0; i < 3; i++) prop('sacos', -3.4 + i * 1.95, 0, -8.6, { rotY: i % 2 ? Math.PI : 0, scale: [1, 0.85, 1] });
+    prop('sacos', 7.6, 0, -6.2, { rotY: -1.2, scale: [1.2, 0.7, 1] });
+  } else {
     const bagMat = track(new THREE.MeshStandardMaterial({ map: PIX.sandbag(), roughness: 0.97, color: 0xc8bca0 }));
     const bag = track(sandbagGeo());
     const parts = [];
@@ -382,6 +391,16 @@ export function buildCampScene() {
   // ----- caixotes e tambores -----
   const crateMat = track(new THREE.MeshStandardMaterial({ map: PIX.crate(), roughness: 0.85 }));
   const olive = track(new THREE.MeshStandardMaterial({ map: PIX.military(), roughness: 0.7, metalness: 0.35 }));
+  if (scenery.ready) {
+    prop('caixa', 3.3, 0, 1.6, { rotY: 0.35, scale: 0.9 }); prop('caixa', 3.3, 0.9, 1.55, { rotY: 1.67, scale: 0.7 });
+    prop('militar', 3.9, 0, 3.0, { rotY: -0.25, scale: [0.82, 0.7, 0.66] });
+    prop('barril', -3.4, 0, 2.6, { rotY: 0.4, scale: 0.9 }); prop('barril', -2.85, 0, 3.15, { rotY: 2.1, scale: 0.9 });
+    prop('barril', 6.04, 0.31, 0.4, { rotY: 0.3, rotZ: Math.PI / 2, scale: 0.86 });
+    prop('tronco', -1.9, 0, 1.7, { rotY: 0.55, scale: [1.05, 1, 1] });
+    prop('tote', -8.2, 0, 4.6, { rotY: 0.2 });
+    prop('caminhao', 9.6, 0, -8.4, { rotY: -0.75 });
+    for (const [x, z, k, n] of [[-12, -15, 1.7, 'arvore_a'], [12.5, -17, 1.9, 'arvore_b'], [-17, -19, 2, 'arvore_b'], [2, -20, 1.8, 'arvore_a']]) prop(n, x, 0, z, { rotY: x, scale: k, tint: { leaf: 0x66704a } });
+  } else {
   add(track(new THREE.BoxGeometry(0.9, 0.9, 0.9)), crateMat, 3.3, 0.45, 1.6, 0.35);
   add(track(new THREE.BoxGeometry(0.7, 0.7, 0.7)), crateMat, 3.3, 1.25, 1.55, 0.1);
   add(track(new THREE.BoxGeometry(1.3, 0.55, 0.62)), olive, 3.9, 0.275, 3.0, -0.25); // caixa de munição
@@ -393,6 +412,7 @@ export function buildCampScene() {
   // tronco para sentar
   const seat = add(track(new THREE.BoxGeometry(0.500, 2.1, 0.500)), logMat, -1.9, 0.22, 1.7, 0.55);
   seat.rotation.z = Math.PI / 2;
+  }
   // lampião aceso sobre o caixote (brilha com o bloom)
   const lantern = new THREE.Group();
   lantern.add(new THREE.Mesh(track(new THREE.BoxGeometry(0.160, 0.04, 0.160)), poleMat));
@@ -428,20 +448,23 @@ export function buildCampScene() {
 
   // ----- ruínas ao fundo (silhuetas com janelas, na neblina) -----
   {
-    const wt = windowsTex();
-    const wm = track(new THREE.MeshStandardMaterial({ map: wt.map, roughness: 0.95, emissiveMap: wt.emi, emissive: 0xffffff, emissiveIntensity: 0.7 }));
+    const wt = scenery.ready ? null : windowsTex();
+    const wm = scenery.ready ? track(facadeMaterial('tijolo')) : track(new THREE.MeshStandardMaterial({ map: wt.map, roughness: 0.95, emissiveMap: wt.emi, emissive: 0xffffff, emissiveIntensity: 0.7 }));
     // horizonte baixo e contínuo: os prédios ficam na faixa enevoada do céu (sem "blocos flutuando")
     for (let i = 0; i < 13; i++) {
       const h = 5 + Math.random() * 7, w = 6 + Math.random() * 5, dpt = 4 + Math.random() * 3;
       const geo = track(new THREE.BoxGeometry(w, h, dpt));
-      const uvs = geo.attributes.uv; for (let k = 0; k < uvs.count; k++) uvs.setXY(k, uvs.getX(k) * w / 6, uvs.getY(k) * h / 8);
+      const uvs = geo.attributes.uv; for (let k = 0; k < uvs.count; k++) scenery.ready ? uvs.setXY(k, uvs.getX(k) * Math.round(w / 4) / 4 + i % 4 / 4, uvs.getY(k) * h / 14) : uvs.setXY(k, uvs.getX(k) * w / 6, uvs.getY(k) * h / 8);
+      if (scenery.ready) geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(uvs.count * 3).fill(0.8), 3));
       const b = add(geo, wm, -44 + i * 7.4 + Math.random() * 1.5, h / 2, -34 - Math.random() * 8, (Math.random() - 0.5) * 0.3, false);
-      if (Math.random() < 0.5) { // topo desmoronado
+      if (Math.random() < 0.5 && !scenery.ready) { // topo desmoronado
         const chunk = add(track(new THREE.BoxGeometry(w * 0.5, 1.4, dpt * 0.8)), wm, b.position.x + w * 0.2, h + 0.4, b.position.z, 0.3, false);
         chunk.rotation.z = 0.35;
       }
     }
   }
+
+  if (props.length) { add(track(mergeGeometries(props)), propMaterial(), 0, 0, 0); props.forEach((g) => g.dispose()); }
 
   let t = 0;
   const sparkPos = sparkGeo.attributes.position;

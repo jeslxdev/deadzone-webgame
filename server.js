@@ -43,7 +43,7 @@ const dbPool = process.env.DB_NAME ? mysql.createPool({
 
 const types = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml',
+  '.json': 'application/json; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.webp': 'image/webp',
   '.ico': 'image/x-icon', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.wav': 'audio/wav', '.glb': 'model/gltf-binary',
 };
 
@@ -628,7 +628,7 @@ async function api(req, res, url) {
 // ---------- HTTP ----------
 // Só o que o navegador precisa é público: o código do servidor, dados,
 // dependências e configurações nunca são servidos.
-const PUBLIC_RE = /^\/(?:index\.html|favicon\.ico|(?:js|css|assets|models|sounds)\/[\w\-. /]+)$/;
+const PUBLIC_RE = /^\/(?:index\.html|favicon\.ico|(?:js|css|assets|models|textures|sounds)\/[\w\-. /]+)$/;
 // O HTML estático usa a CDN. O servidor fornece os módulos da versão instalada.
 const threeBuild = path.dirname(require.resolve('three'));
 const threeModule = /^\/vendor\/three\/(build\/three\.module\.js|examples\/jsm\/(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+\.js)$/;

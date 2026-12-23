@@ -15,6 +15,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { mulberry32 } from './util.js';
+import { scenery } from './scenery.js';
 
 // ---------- pintor de pixel art (cor + camada de brilho) ----------
 class Pix {
@@ -236,7 +237,62 @@ function skull(K, M, x, y, z, ry, s = 0.3) {
 }
 
 // ============================================================
+// Versão esculpida no Blender (tools/blender/ninho.py): geometrias compartilhadas,
+// só a carne do coração tem material próprio porque o jogo a altera ao destruir.
+let SM = null;
+function smoothCreep() {
+  const m = materials().creep.clone();
+  for (const k of ['map', 'emissiveMap']) { m[k] = m[k].clone(); m[k].magFilter = THREE.LinearFilter; m[k].needsUpdate = true; }
+  m.color.set(0xb08a9a); m.emissiveIntensity = 0.45;
+  return m;
+}
+function sculpted() {
+  if (!SM) {
+    const { map, normalMap } = scenery.nest, std = (o) => new THREE.MeshStandardMaterial({ map, normalMap, ...o });
+    SM = {
+      base: std({ roughness: 0.42 }), bone: std({ roughness: 0.7 }),
+      egg: std({ roughness: 0.38, emissive: 0xffffff, emissiveMap: map, emissiveIntensity: 0.28 }),
+      eye: std({ roughness: 0.18, emissive: 0xffffff, emissiveMap: map, emissiveIntensity: 0.9 }),
+      vein: new THREE.MeshBasicMaterial({ color: 0xd060ff }),
+      creep: smoothCreep(),
+      core: () => std({ roughness: 0.36, emissive: 0xff5a90, emissiveMap: map, emissiveIntensity: 0.4 }),
+    };
+  }
+  return SM;
+}
+function sculptedMesh(slot, node, material, shadow = true) {
+  const m = new THREE.Mesh(scenery.nest.parts[node][slot], material || sculpted()[slot]);
+  m.userData.sharedTrim = true;
+  m.castShadow = shadow; m.receiveShadow = true;
+  return m;
+}
+function sculptedNest(mother) {
+  const g = new THREE.Group(), body = new THREE.Group(), rnd = Math.random;
+  const creep = new THREE.Mesh(new THREE.PlaneGeometry(8, 8), sculpted().creep);
+  creep.rotation.x = -Math.PI / 2; creep.rotation.z = rnd() * Math.PI; creep.position.y = 0.03; creep.receiveShadow = true;
+  for (const s of ['base', 'bone', 'egg']) body.add(sculptedMesh(s, 'ninho'));
+  body.rotation.y = rnd() * Math.PI * 2;
+  const flesh = sculpted().core(), core = sculptedMesh('core', 'coracao', flesh);
+  core.position.y = 0.42; core.scale.set(1, 1.25, 1);
+  const veins = new THREE.Group();
+  veins.position.copy(core.position); veins.scale.copy(core.scale);
+  veins.add(sculptedMesh('vein', 'veias', null, false), sculptedMesh('eye', 'veias', null, false));
+  const sp = [];
+  for (let i = 0; i < 16; i++) {
+    const b = new THREE.IcosahedronGeometry(0.03 + rnd() * 0.02, 0), a = (i / 16) * Math.PI * 2, r = 1.3 + rnd() * 0.8;
+    b.translate(Math.cos(a) * r, 0.2 + rnd() * 1.7, Math.sin(a) * r); sp.push(b);
+  }
+  const spores = new THREE.Mesh(mergeGeometries(sp), materials().spore); sp.forEach((x) => x.dispose());
+  const ph = rnd() * 10;
+  spores.onBeforeRender = () => { const t = performance.now() / 1000 + ph; spores.rotation.y = t * 0.5; spores.position.y = Math.sin(t * 1.3) * 0.12; };
+  veins.add(spores);
+  g.add(creep, body, core, veins);
+  if (mother) g.scale.setScalar(2.1);
+  return { g, core, veins, flesh };
+}
+
 export function nestMesh(mother = false) {
+  if (scenery.nest) return sculptedNest(mother);
   const M = materials();
   const rnd = mulberry32((Math.random() * 1e9) | 0);
   const g = new THREE.Group();
@@ -366,6 +422,16 @@ export function nestMesh(mother = false) {
 // ============================================================
 let spireFlesh = null;
 export function motherSpire(h, rnd = Math.random) {
+  const simple = simpleSpire(h, rnd); // consome a mesma sequência aleatória do mapa nas duas versões
+  if (!scenery.nest) return simple;
+  simple.traverse((o) => o.geometry?.dispose());
+  const g = new THREE.Group(), body = new THREE.Group();
+  body.add(sculptedMesh('base', 'pilar'), sculptedMesh('bone', 'pilar'), sculptedMesh('eye', 'pilar_olhos'));
+  body.rotation.y = h * 40; body.scale.set(1, h / 3.5, 1);
+  g.add(body);
+  return g;
+}
+function simpleSpire(h, rnd) {
   const M = materials();
   spireFlesh = spireFlesh || fleshMaterial();
   const g = new THREE.Group(), K = new Kit();

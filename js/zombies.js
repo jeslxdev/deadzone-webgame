@@ -81,7 +81,7 @@ export class Zombie {
       this.variant = opts.variant ?? Math.floor(Math.random() * ZOMBIE_VARIANTS);
       rig = buildHumanoid(zombieAppearance(type, this.variant), { zombie: true, shadows: big });
       this.extras = decorateZombie(rig, type);
-      if (rig.blocky && (type==='blindado' || (type==='andarilho' && this.variant===3)))
+      if ((rig.blocky || rig.modeled) && (type==='blindado' || (type==='andarilho' && this.variant===3)))
         respirator(rig);
     }
     this.rig = rig;
